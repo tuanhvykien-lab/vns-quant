@@ -5,7 +5,7 @@ import streamlit as st
 import yfinance as yf
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title="VNS Quant 3.0", page_icon="📈", layout="wide")
+st.set_page_config(page_title="VNS Quant 4.0", page_icon="📈", layout="wide")
 
 # Rổ nghiên cứu mở rộng gồm cổ phiếu vốn hóa lớn và vừa; không giới hạn trong VN30.
 # Thành phần là danh sách theo dõi tham chiếu, cần rà soát định kỳ về niêm yết, thanh khoản và dữ liệu.
@@ -20,7 +20,7 @@ UNIVERSE = [
     "HAH", "ANV", "VHC", "FMC", "PC1", "REE", "POW", "HDG", "CTD", "HHV"
 ]
 
-st.title("📈 VNS Quant 3.0")
+st.title("📈 VNS Quant 4.0")
 st.caption("Statistical Quant prototype • 60 mã vốn hóa lớn và vừa • Top 20 • kỳ vọng nắm giữ 20–60 phiên")
 
 with st.sidebar:
@@ -83,7 +83,7 @@ def safe_zscore(series):
     z = (s - med) / (1.4826 * mad)
     return z.clip(-2.5, 2.5) / 2.5
 
-def make_features(symbol, frame):
+def make_features(symbol, frame, market_frame=None):
     c = frame["Close"].astype(float)
     v = frame["Volume"].astype(float)
     if len(c) < 100 or c.iloc[-1] <= 0:
@@ -106,6 +106,22 @@ def make_features(symbol, frame):
     avg_value20 = (c * v).rolling(20).mean().iloc[-1]
     avg_value60 = (c * v).rolling(60).mean().iloc[-1]
     volume_ratio = v.tail(5).mean() / max(v.tail(20).mean(), 1)
+    abnormal_volume = v.tail(5).mean() / max(v.iloc[-60:-5].mean(), 1)
+    # Stability proxy: share of recent sessions with price above SMA50 and positive 20-session momentum.
+    rolling_sma50 = c.rolling(50).mean()
+    rolling_ret20 = c.pct_change(20)
+    stability_window = pd.concat([(c > rolling_sma50).rename("above"), (rolling_ret20 > 0).rename("positive")], axis=1).tail(20)
+    signal_stability = ((stability_window["above"] & stability_window["positive"]).mean() * 100)
+
+    rs20 = np.nan
+    rs60 = np.nan
+    if market_frame is not None and not market_frame.empty:
+        market_close = market_frame["Close"].astype(float).dropna()
+        aligned_market = market_close.reindex(c.index).ffill()
+        market_ret20 = aligned_market.pct_change(20).iloc[-1]
+        market_ret60 = aligned_market.pct_change(60).iloc[-1]
+        rs20 = ret20 - market_ret20 if pd.notna(market_ret20) else np.nan
+        rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
 
     # Approximate VCP: three contracting 15-session ranges, volume dry-up, price near 20-session high.
     ranges = []
@@ -127,7 +143,10 @@ def make_features(symbol, frame):
         "SMA20": sma20, "SMA50": sma50, "SMA100": sma100, "ATR14": atr14,
         "Volatility 20P": vol20, "Volatility 60P": vol60,
         "GTGD TB 20P": avg_value20, "GTGD TB 60P": avg_value60,
-        "Volume ratio": volume_ratio,
+        "Volume ratio": volume_ratio, "Abnormal Volume": abnormal_volume,
+        "Relative Strength 20P": rs20, "Relative Strength 60P": rs60,
+        "Risk-adjusted Momentum": (0.5 * ret20 / max(vol20, 0.01) + 0.5 * ret60 / max(vol60, 0.01)),
+        "Signal Stability": signal_stability,
         "VCP Score": vcp_score, "VCP": vcp_label,
         "VCP Co hẹp 1": ranges[0], "VCP Co hẹp 2": ranges[1], "VCP Co hẹp 3": ranges[2],
         "VCP Tỷ lệ KL": vol_dry_ratio,
@@ -137,16 +156,22 @@ def make_features(symbol, frame):
 
 def score_cross_section(data):
     df = data.copy()
-    # Factor signals: momentum, trend, short-term reversal, liquidity and risk.
+    # Factor signals: momentum, trend, relative strength, liquidity/abnormal volume,
+    # risk-adjusted momentum, reversal, stability and VCP.
     df["F_momentum"] = 0.55 * safe_zscore(df["Return 20P"]) + 0.45 * safe_zscore(df["Return 60P"])
     df["F_trend"] = 0.55 * safe_zscore(df["Giá"] / df["SMA50"] - 1) + 0.45 * safe_zscore(df["Giá"] / df["SMA100"] - 1)
     df["F_reversal"] = -safe_zscore(df["Return 5P"])
-    df["F_liquidity"] = 0.7 * safe_zscore(np.log1p(df["GTGD TB 20P"])) + 0.3 * safe_zscore(df["Volume ratio"])
+    df["F_relative_strength"] = 0.55 * safe_zscore(df["Relative Strength 20P"]) + 0.45 * safe_zscore(df["Relative Strength 60P"])
+    df["F_liquidity"] = 0.65 * safe_zscore(np.log1p(df["GTGD TB 20P"])) + 0.20 * safe_zscore(df["Volume ratio"]) + 0.15 * safe_zscore(df["Abnormal Volume"])
     df["F_risk"] = -0.6 * safe_zscore(df["Volatility 20P"]) - 0.4 * safe_zscore(df["Volatility 60P"])
+    df["F_risk_adjusted"] = safe_zscore(df["Risk-adjusted Momentum"])
+    df["F_stability"] = safe_zscore(df["Signal Stability"])
+    df["F_vcp"] = safe_zscore(df["VCP Score"])
     composite = (
-        0.30 * df["F_momentum"] + 0.25 * df["F_trend"] +
-        0.10 * df["F_reversal"] + 0.15 * df["F_liquidity"] +
-        0.20 * df["F_risk"]
+        0.25 * df["F_momentum"] + 0.20 * df["F_trend"] +
+        0.15 * df["F_relative_strength"] + 0.15 * df["F_liquidity"] +
+        0.10 * df["F_risk_adjusted"] + 0.05 * df["F_reversal"] +
+        0.05 * df["F_stability"] + 0.05 * df["F_vcp"]
     )
     # Cross-sectional relative score, displayed on a -100..+100 scale.
     df["Quant Score"] = (composite * 50).clip(-100, 100).round(1)
@@ -188,7 +213,7 @@ def apply_two_stage_selection(data, min_quant_score=20):
     return df, candidates
 
 
-def run_walk_forward(price_map, max_positions=10, cost_bps=15):
+def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
     close_panel = pd.concat(
         {sym: frame["Close"].astype(float) for sym, frame in price_map.items()},
@@ -204,7 +229,8 @@ def run_walk_forward(price_map, max_positions=10, cost_bps=15):
         records = []
         for sym, frame in price_map.items():
             hist = frame.loc[frame.index <= date].tail(160)
-            feature = make_features(sym, hist)
+            market_hist = market_frame.loc[market_frame.index <= date] if market_frame is not None else None
+            feature = make_features(sym, hist, market_hist)
             if feature is not None:
                 records.append(feature)
         if not records:
@@ -297,19 +323,49 @@ m1, m2, m3 = st.columns(3)
 m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
 m2.metric("Rổ đầu vào", "60 mã lớn và vừa")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
+st.caption(f"Trạng thái VN-Index: {market_regime} • Relative Strength so với VN-Index")
 
 if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
     load_prices.clear()
 
-with st.spinner("Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút."):
-    price_map, failed = load_prices(tuple(UNIVERSE))
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_market_index():
+    for ticker in ["^VNINDEX", "VNINDEX.VN"]:
+        try:
+            raw = yf.download(ticker, period="2y", interval="1d", auto_adjust=True, progress=False, threads=False, timeout=20)
+            if raw is not None and not raw.empty:
+                if isinstance(raw.columns, pd.MultiIndex):
+                    raw.columns = raw.columns.get_level_values(0)
+                if "Close" in raw.columns:
+                    out = raw[["Close"]].dropna()
+                    if len(out) >= 100:
+                        return out
+        except Exception:
+            pass
+    return pd.DataFrame()
 
-records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame)) is not None]
+with st.spinner("Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút."):
+
+    price_map, failed = load_prices(tuple(UNIVERSE))
+    market_frame = load_market_index()
+
+records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame, market_frame)) is not None]
 if not records:
     st.error("Chưa tải được dữ liệu. Nguồn Yahoo Finance có thể giới hạn truy cập hoặc thiếu dữ liệu cho các mã.")
     st.stop()
 
 rank = score_cross_section(pd.DataFrame(records))
+if market_frame is not None and not market_frame.empty:
+    market_close = market_frame["Close"].dropna()
+    market_last = market_close.iloc[-1]
+    market_sma50 = market_close.rolling(50).mean().iloc[-1]
+    market_sma200 = market_close.rolling(200).mean().iloc[-1]
+    market_ret20 = market_close.pct_change(20).iloc[-1]
+    market_regime = ("Tích cực" if market_last > market_sma50 and market_sma50 > market_sma200
+                     else ("Tiêu cực" if market_last < market_sma50 and market_sma50 < market_sma200
+                           else "Trung tính"))
+else:
+    market_regime = "Thiếu dữ liệu VN-Index"
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
@@ -331,6 +387,7 @@ if not eligible.empty:
 tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
     st.subheader("Top 20 theo Quant Score")
+    st.caption(f"Trạng thái thị trường: {market_regime}")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
     show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "VCP", "Tín hiệu", "Return 20P", "Return 60P",
                   "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
@@ -371,14 +428,17 @@ with tab2:
     st.caption("Cách tính mức giá tham khảo ATR(14): giá mua tham chiếu = giá đóng cửa mới nhất; cắt lỗ = giá mua − 2×ATR; chốt lời = giá mua + 3×ATR. Đây là mức mô phỏng theo biến động lịch sử, không phải khuyến nghị hay lệnh giao dịch. Chưa tính phí, thuế, trượt giá, lô giao dịch, biên độ, room và giới hạn thanh khoản.")
 with tab3:
     st.markdown("""
-    **Các nhóm nhân tố đang dùng**
-    - Momentum: lợi suất 20 và 60 phiên.
-    - Trend: vị trí giá so với SMA50 và SMA100.
-    - Short-term reversal: biến động 5 phiên.
-    - Liquidity: giá trị giao dịch bình quân 20 phiên và tỷ lệ khối lượng gần đây.
-    - Risk: biến động 20 và 60 phiên.
+    **Các nhóm nhân tố VNS Quant 4.0**
+    - Momentum (25%): lợi suất 20 và 60 phiên.
+    - Trend (20%): vị trí giá so với SMA50 và SMA100.
+    - Relative Strength (15%): lợi suất vượt trội so với VN-Index trong 20 và 60 phiên.
+    - Liquidity & Abnormal Volume (15%): giá trị giao dịch, tỷ lệ khối lượng gần đây và khối lượng bất thường.
+    - Risk-adjusted Momentum (10%): momentum chia cho biến động giá.
+    - Reversal (5%): biến động 5 phiên.
+    - Signal Stability (5%): tỷ lệ phiên gần đây giá trên SMA50 đồng thời có momentum 20 phiên dương.
+    - VCP (5%): điểm nhận diện co hẹp, khô khối lượng và giá gần đỉnh.
 
-    **Trọng số thử nghiệm:** Momentum 30%, Trend 25%, Reversal 10%, Liquidity 15%, Risk 20%.
+    **Market Regime:** trạng thái VN-Index dựa trên vị trí so với SMA50/SMA200 và thứ tự hai đường trung bình; đây là bộ lọc bối cảnh, chưa tự động thay đổi tỷ trọng danh mục.
     Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
 
     **Bộ lọc hai tầng hiện tại**
@@ -393,7 +453,7 @@ with tab3:
     if failed:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
 
-st.caption("VNS Quant 3.0 • Bản thử nghiệm nghiên cứu • Không tự động đặt lệnh")
+st.caption("VNS Quant 4.0 • Bản thử nghiệm nghiên cứu • Không tự động đặt lệnh")
 
 
 with tab4:
@@ -408,7 +468,7 @@ with tab4:
         help="15 bps = 0,15% trên giá trị giao dịch mỗi chiều; đây là giả định, không phải báo giá phí thực tế."
     )
     if st.button("▶️ Chạy walk-forward backtest", type="primary"):
-        bt = run_walk_forward(price_map, max_positions=max_positions, cost_bps=cost_bps)
+        bt = run_walk_forward(price_map, max_positions=max_positions, cost_bps=cost_bps, market_frame=market_frame)
         if bt.empty:
             st.warning("Chưa đủ dữ liệu lịch sử để kiểm định. Cần tối thiểu khoảng 140 phiên.")
         else:
