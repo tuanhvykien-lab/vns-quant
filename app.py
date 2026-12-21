@@ -269,21 +269,36 @@ def score_cross_section(data):
         0.20 * (df["Điểm an toàn"] / 100)
     )
     df["Quant Score"] = ((composite - 0.5) * 200).clip(-100, 100).round(1)
+    # Phân nhóm theo đúng mục tiêu sử dụng:
+    # A: cổ phiếu dẫn đầu + breakout/tích lũy đạt chuẩn + rủi ro chấp nhận được.
+    # B: xu hướng dài hạn tốt, RS dương và rủi ro chấp nhận được, nhưng chưa có điểm mua đẹp.
+    # C: có ít nhất một dấu hiệu tích cực nhưng chưa đủ điều kiện A/B.
+    rs_positive = (df["Relative Strength 60P"] > 0) | (df["Relative Strength 120P"] > 0)
+    strong_setup = df["Lớp 2 - Điểm mua"].isin(["Bứt phá có khối lượng", "Đang tích lũy"])
+    group_a = leader_ok & strong_setup & risk_ok
+    group_b = trend_ok & rs_positive & (df["Điểm dẫn đầu"] >= 50) & risk_ok & ~strong_setup
+    positive_hint = (
+        trend_ok |
+        rs_positive |
+        (df["Return 60P"] > 0) |
+        (df["VCP Score"] >= 45)
+    )
     df["Nhóm"] = np.select(
-        [
-            leader_ok & (df["Lớp 2 - Điểm mua"] == "Bứt phá có khối lượng") & risk_ok,
-            leader_ok & (df["Lớp 2 - Điểm mua"] == "Đang tích lũy") & risk_ok
-        ],
-        ["A - Bứt phá", "B - Tích lũy"],
-        default="C - Theo dõi"
+        [group_a, group_b, positive_hint],
+        ["A - Tiềm năng mạnh", "B - Đang tăng", "C - Theo dõi"],
+        default="Không đạt"
     )
     df["Tín hiệu"] = np.select(
-        [df["Nhóm"] == "A - Bứt phá", df["Nhóm"] == "B - Tích lũy",
-         df["Quant Score"] <= -40],
-        ["Tích cực mạnh", "Tích cực", "Tiêu cực"],
-        default="Trung tính"
+        [df["Nhóm"] == "A - Tiềm năng mạnh",
+         df["Nhóm"] == "B - Đang tăng",
+         df["Nhóm"] == "C - Theo dõi"],
+        ["Tiềm năng mạnh", "Xu hướng tăng", "Theo dõi"],
+        default="Chưa đạt"
     )
-    return df.sort_values(["Nhóm", "Quant Score"], ascending=[True, False]).reset_index(drop=True)
+    group_order = {"A - Tiềm năng mạnh": 0, "B - Đang tăng": 1, "C - Theo dõi": 2, "Không đạt": 3}
+    df["_group_order"] = df["Nhóm"].map(group_order)
+    return (df.sort_values(["_group_order", "Quant Score"], ascending=[True, False])
+              .drop(columns="_group_order").reset_index(drop=True))
 
 def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
@@ -309,8 +324,10 @@ def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None
             continue
 
         ranked = score_cross_section(pd.DataFrame(records))
-        eligible = ranked[ranked["Nhóm"].isin(["A - Bứt phá", "B - Tích lũy"]) & (ranked["Quant Score"] >= 15)]
-        selected = eligible.sort_values(["Nhóm", "Quant Score"], ascending=[True, False]).head(max_positions).copy()
+        eligible = ranked[ranked["Nhóm"].isin(["A - Tiềm năng mạnh", "B - Đang tăng"]) & (ranked["Quant Score"] >= 15)].copy()
+        eligible["_group_order"] = eligible["Nhóm"].map({"A - Tiềm năng mạnh": 0, "B - Đang tăng": 1})
+        selected = (eligible.sort_values(["_group_order", "Quant Score"], ascending=[True, False])
+                    .head(max_positions).drop(columns="_group_order").copy())
 
         current_weights = {}
         if not selected.empty:
@@ -514,9 +531,14 @@ rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
-# Bộ lọc cứng Top 20: giá phải trên SMA50 và Quant Score tối thiểu 15.
-eligible = rank[(rank["Giá"] > rank["SMA50"]) & (rank["Quant Score"] >= 15)].copy()
-eligible = eligible.sort_values(["Nhóm", "Quant Score"], ascending=[True, False])
+# Top 20 chỉ gồm nhóm A/B; nhóm C chỉ để theo dõi và không đưa vào shortlist.
+eligible = rank[
+    rank["Nhóm"].isin(["A - Tiềm năng mạnh", "B - Đang tăng"]) &
+    (rank["Giá"] > rank["SMA50"]) &
+    (rank["Quant Score"] >= 15)
+].copy()
+eligible["_group_order"] = eligible["Nhóm"].map({"A - Tiềm năng mạnh": 0, "B - Đang tăng": 1})
+eligible = eligible.sort_values(["_group_order", "Quant Score"], ascending=[True, False]).drop(columns="_group_order")
 eligible["Hạng Quant"] = np.arange(1, len(eligible) + 1)
 top20 = eligible.head(20).copy()
 
@@ -524,7 +546,9 @@ tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🧪 Phương pháp", "📊 Wa
 with tab1:
     st.subheader("Top 20 cổ phiếu tiềm năng")
     st.caption(f"Trạng thái thị trường: {market_regime}")
-    st.caption(f"Điều kiện vào Top 20: giá trên MA50 và Quant Score >= 15. Đã loại {len(rank) - len(eligible)} mã không đạt ít nhất một trong hai điều kiện. Nhóm A/B được ưu tiên; nhóm C vẫn có thể xuất hiện nếu đạt cả hai điều kiện.")
+    group_counts = rank["Nhóm"].value_counts()
+    st.caption(f"Phân nhóm toàn bộ rổ: A {int(group_counts.get('A - Tiềm năng mạnh', 0))} mã • B {int(group_counts.get('B - Đang tăng', 0))} mã • C {int(group_counts.get('C - Theo dõi', 0))} mã.")
+    st.caption(f"Top 20 chỉ lấy nhóm A trước, B sau; yêu cầu giá trên MA50 và Quant Score >= 15. Nhóm C và mã không đạt bị loại khỏi Top 20.")
     show = top20[["Hạng Quant", "Mã", "Giá", "Nhóm", "Quant Score",
                   "Lớp 1 - Dẫn đầu", "Lớp 2 - Điểm mua", "Lớp 3 - Rủi ro",
                   "Đánh giá sức mạnh 60P", "VCP", "GTGD TB 20P"]].copy()
@@ -546,7 +570,7 @@ with tab2:
 
     **Lớp 3 - Kiểm soát rủi ro (20%):** đánh giá biến động tương đối và độ xa của giá so với SMA50. Rủi ro cao không tự động có nghĩa cổ phiếu xấu, nhưng không được xếp nhóm A/B.
 
-    **Phân nhóm:** A = dẫn đầu + bứt phá có khối lượng + rủi ro chấp nhận được; B = dẫn đầu + tích lũy + rủi ro chấp nhận được; C = các trường hợp còn lại. Quant Score là điểm xếp hạng, không phải xác suất tăng giá.
+    **Phân nhóm:** A - Tiềm năng mạnh = cổ phiếu dẫn đầu + breakout có xác nhận hoặc tích lũy đạt chuẩn + rủi ro chấp nhận được. B - Đang tăng = xu hướng MA50/MA150 tốt, RS 60 hoặc 120 phiên dương, Điểm dẫn đầu >= 50 và rủi ro chấp nhận được, nhưng chưa có setup mua rõ. C - Theo dõi = có ít nhất một dấu hiệu tích cực nhưng chưa đủ A/B. Mã không có dấu hiệu tích cực được gắn "Không đạt". Top 20 chỉ lấy A/B. Quant Score là điểm xếp hạng, không phải xác suất tăng giá.
 
     **Market Regime:** trạng thái VN-Index dựa trên vị trí so với SMA50/SMA200 và thứ tự hai đường trung bình; hiển thị để tham khảo bối cảnh thị trường.
 
