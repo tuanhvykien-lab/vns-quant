@@ -134,30 +134,29 @@ def score_cross_section(data):
     return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
 
-def apply_two_stage_selection(data, min_quant_score=40):
-    """Stage 1: quality/trend/liquidity-risk gate. Stage 2: rank positive score per unit volatility."""
+def apply_two_stage_selection(data, min_quant_score=30):
+    """Candidate filter for a broader large/mid-cap universe."""
     df = data.copy()
     vol = pd.to_numeric(df["Volatility 20P"], errors="coerce")
-    vol_median = vol[vol > 0].median()
-    if not np.isfinite(vol_median):
-        vol_median = np.inf
-    df["Volatility trung vị rổ"] = vol_median
+    vol_cutoff = vol[vol > 0].quantile(0.75)
+    if not np.isfinite(vol_cutoff):
+        vol_cutoff = np.inf
+    df["Ngưỡng Volatility P75"] = vol_cutoff
     df["Đạt bộ lọc"] = (
         (df["Quant Score"] >= min_quant_score) &
         (df["Return 20P"] > 0) &
-        (df["Return 60P"] > 0) &
         (df["Trên SMA50"]) &
-        (df["Tín hiệu"].isin(["Tích cực", "Tích cực mạnh"])) &
-        (vol > 0) & (vol <= vol_median)
+        (vol > 0) & (vol <= vol_cutoff)
     )
-    # This is a risk-efficiency ranking proxy, not a forecast or expected return.
+    # Positive signals are prioritized, not used as a hard exclusion.
+    df["Ưu tiên tín hiệu"] = df["Tín hiệu"].isin(["Tích cực", "Tích cực mạnh"]).astype(int)
     df["Điểm hiệu quả rủi ro"] = (
         df["Quant Score"].clip(lower=0) / vol.clip(lower=0.05)
     ).replace([np.inf, -np.inf], np.nan)
     candidates = df[df["Đạt bộ lọc"]].copy()
     candidates = candidates.sort_values(
-        ["Điểm hiệu quả rủi ro", "Quant Score"],
-        ascending=[False, False]
+        ["Ưu tiên tín hiệu", "Điểm hiệu quả rủi ro", "Quant Score"],
+        ascending=[False, False, False]
     ).reset_index(drop=True)
     candidates.insert(0, "Hạng hiệu quả RR", np.arange(1, len(candidates) + 1))
     return df, candidates
@@ -312,7 +311,7 @@ with tab1:
     st.dataframe(show, use_container_width=True, hide_index=True)
     st.subheader(f"Danh sách đạt bộ lọc hai tầng: {len(candidates)} mã")
     if candidates.empty:
-        st.warning("Hiện chưa có mã nào đạt toàn bộ bộ lọc. Không nới tiêu chí chỉ để đủ số lượng.")
+        st.warning("Hiện chưa có mã nào đạt bộ lọc ứng viên. Kiểm tra ngày dữ liệu và các chỉ báo trước khi thay đổi thêm tiêu chí.")
     else:
         st.dataframe(
             candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "Điểm hiệu quả rủi ro",
@@ -326,7 +325,7 @@ with tab1:
                        "vns_quant_top20.csv", "text/csv")
 with tab2:
     st.subheader("Danh mục mô phỏng tối đa 10 mã")
-    st.caption("Chỉ lấy mã đạt bộ lọc hai tầng; ưu tiên Quant Score cao, động lượng 20/60 phiên dương, trên SMA50 và biến động không vượt trung vị rổ. Xếp hạng cuối theo Quant Score/Volatility 20P.")
+    st.caption("Bộ lọc ứng viên: Quant Score ≥ 30, Return 20P dương, giá trên SMA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng; Return 60P là thông tin xác nhận, không còn là điều kiện loại cứng.")
     if eligible.empty:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
@@ -351,8 +350,8 @@ with tab3:
     Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
 
     **Bộ lọc hai tầng hiện tại**
-    1. Chất lượng: Quant Score từ 40, tín hiệu tích cực, Return 20P và 60P dương, giá trên SMA50.
-    2. Rủi ro: Volatility 20P không vượt trung vị của rổ đang có dữ liệu.
+    1. Chất lượng: Quant Score từ 30, Return 20P dương, giá trên SMA50.
+    2. Rủi ro: Volatility 20P không vượt phân vị 75% của rổ đang có dữ liệu.
     3. Xếp hạng: Điểm hiệu quả rủi ro = Quant Score / Volatility 20P; đây chỉ là thước đo xếp hạng tương đối, không phải lợi suất kỳ vọng hay xác suất sinh lời.
 
     **Lưu ý kiểm định:** bộ lọc được áp dụng trong backtest cuốn chiếu, nhưng vẫn cần dữ liệu point-in-time, kiểm tra survivorship/look-ahead bias và mô phỏng đầy đủ phí, thuế, trượt giá trước khi đánh giá hiệu quả thực tế.
