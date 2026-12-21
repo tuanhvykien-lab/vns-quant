@@ -127,7 +127,7 @@ def safe_zscore(series):
     return z.clip(-2.5, 2.5) / 2.5
 
 
-def detect_vcp(frame):
+def detect_vcp(frame, rs120=np.nan):
     """Detect strict and forming Minervini-style VCP setups from the latest 60-120 sessions."""
     data = frame.tail(120).copy()
     close = pd.to_numeric(data["Close"], errors="coerce")
@@ -220,8 +220,9 @@ def detect_vcp(frame):
     ma200_20 = ma200.iloc[-21] if len(ma200) >= 21 else np.nan
     high252 = full_close.tail(252).max()
     low252 = full_close.tail(252).min()
+    rs_positive = bool(pd.notna(rs120) and rs120 > 0)
     trend_core = bool(
-        pd.notna(ma50_now) and pd.notna(ma150_now) and
+        pd.notna(ma50_now) and pd.notna(ma150_now) and rs_positive and
         last > ma50_now and ma50_now > ma150_now and ma50_now > ma50_20
     )
     strict_trend = bool(
@@ -332,7 +333,7 @@ def make_features(symbol, frame, market_frame=None):
         rs120 = ret120 - market_ret120 if pd.notna(market_ret120) else np.nan
 
     # Mark Minervini VCP detector: strict setup and early-forming setup.
-    vcp_info = detect_vcp(frame)
+    vcp_info = detect_vcp(frame, rs120)
     vcp_score = vcp_info["score"]
     vcp_label = vcp_info["label"]
     vcp_pass = vcp_label == "VCP chuẩn"
