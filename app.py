@@ -162,8 +162,9 @@ def make_features(symbol, frame, market_frame=None):
         rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
         rs120 = ret120 - market_ret120 if pd.notna(market_ret120) else np.nan
 
-    # VCP theo khung 3 tháng (60 phiên): ba nhịp 20 phiên, ATR co hẹp,
-    # khối lượng 20 phiên gần nhất so với 40 phiên trước và vị trí so với đỉnh 60 phiên.
+    # VCP theo khung 3-6 tháng gần nhất (120 phiên):
+    # chia thành ba nhịp 40 phiên để kiểm tra biên độ và ATR co hẹp dần.
+    # Khối lượng 20 phiên gần nhất so với 100 phiên trước; vị trí so với đỉnh 120 phiên.
     # Đây là bộ lọc định lượng tham khảo, không thay thế nhận diện pivot bằng mắt.
     high_series = frame["High"].astype(float)
     low_series = frame["Low"].astype(float)
@@ -174,13 +175,13 @@ def make_features(symbol, frame, market_frame=None):
         (low_series - prev_c).abs()
     ], axis=1).max(axis=1)
     vcp_ranges, vcp_atrs = [], []
-    for start_idx in [len(frame) - 60, len(frame) - 40, len(frame) - 20]:
-        seg = frame.iloc[start_idx:start_idx + 20]
+    for start_idx in [len(frame) - 120, len(frame) - 80, len(frame) - 40]:
+        seg = frame.iloc[start_idx:start_idx + 40]
         seg_close = seg["Close"].astype(float).mean()
         seg_range = (
             seg["High"].astype(float).max() - seg["Low"].astype(float).min()
         ) / max(seg_close, 1)
-        seg_atr = tr_series.iloc[start_idx:start_idx + 20].mean() / max(seg_close, 1)
+        seg_atr = tr_series.iloc[start_idx:start_idx + 40].mean() / max(seg_close, 1)
         vcp_ranges.append(float(seg_range))
         vcp_atrs.append(float(seg_atr))
 
@@ -193,10 +194,10 @@ def make_features(symbol, frame, market_frame=None):
 
     range_points = contraction_component(vcp_ranges, 17.5)  # tối đa 35 điểm
     atr_points = contraction_component(vcp_atrs, 12.5)      # tối đa 25 điểm
-    vol_dry_ratio = v.tail(20).mean() / max(v.iloc[-60:-20].mean(), 1)
+    vol_dry_ratio = v.tail(20).mean() / max(v.iloc[-120:-20].mean(), 1)
     volume_points = float(np.clip((1.20 - vol_dry_ratio) / 0.70, 0, 1) * 20)
-    high60 = high_series.tail(60).max()
-    distance_from_high = max(high60 - c.iloc[-1], 0) / max(high60, 1)
+    high120 = high_series.tail(120).max()
+    distance_from_high = max(high120 - c.iloc[-1], 0) / max(high120, 1)
     proximity_points = float(np.clip((0.10 - distance_from_high) / 0.08, 0, 1) * 20)
     vcp_score = float(np.clip(
         range_points + atr_points + volume_points + proximity_points, 0, 100
