@@ -348,16 +348,23 @@ def select_setup_candidates(data):
     )
 
     # Layer 2 — nền tích lũy: biên độ đã co hẹp, khối lượng không phình bất thường.
+    # VCP is a strong positive signal, not a mandatory gate: the strict
+    # contraction detector can miss valid bases when daily data is noisy.
     accumulation_ok = (
-        (df["VCP Đạt"]) &
-        (df["Signal Stability"] >= 45)
+        (df["VCP Đạt"]) |
+        (
+            (df["Signal Stability"] >= 55) &
+            (df["Khoảng cách đỉnh 60P"] <= 0.12) &
+            (df["Volatility 20P"] <= df["Volatility 20P"].median())
+        )
     )
 
-    # Layer 3 — điểm vào tiềm năng: giá giữ trên MA20 và nằm cách đỉnh 60 phiên không quá 10%.
+    # Layer 3 — readiness: allow a modest distance from the 60-session high
+    # and slightly imperfect short-term RS, then rank the candidates.
     breakout_ok = (
         (df["Giá"] > df["SMA20"]) &
-        (df["Khoảng cách đỉnh 60P"] <= 0.10) &
-        (df["Relative Strength 20P"] > 0)
+        (df["Khoảng cách đỉnh 60P"] <= 0.15) &
+        (df["Relative Strength 20P"] > -0.02)
     )
 
     df["Lớp 1 - Xu hướng"] = np.where(trend_ok, "Đạt", "Loại")
@@ -672,7 +679,7 @@ latest = pd.to_datetime(rank_all["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Đủ thanh khoản: {len(rank_all)} mã • Qua bộ lọc xu hướng/rủi ro/Quant: {len(rank)} mã • Cache 30 phút")
 
 # Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
-candidates = select_setup_candidates(rank)
+candidates = select_setup_candidates(rank_all)
 candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
 
 tab0, tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
@@ -696,10 +703,12 @@ with tab0:
 with tab1:
     st.subheader("Cổ phiếu có nền tích lũy và tiềm năng bứt phá")
     st.caption(f"Trạng thái thị trường: {market_regime}")
-    st.caption("Không ép đủ 20 mã. Chỉ hiển thị cổ phiếu vượt qua đồng thời cả 3 lớp; điểm thiết lập chỉ sắp thứ tự trong nhóm đạt chuẩn.")
+    st.caption("Sàng lọc 3 lớp trên toàn bộ mã đủ dữ liệu và thanh khoản, độc lập với bộ lọc Top 20 Quant. VCP là tín hiệu ưu tiên nhưng không còn là điều kiện bắt buộc duy nhất; điểm thiết lập xếp hạng các mã đạt đủ 3 lớp.")
     st.metric("Số mã đạt đủ 3 lớp", len(candidates))
     if candidates.empty:
-        st.warning("Hiện chưa có mã nào đạt đủ 3 lớp. Không nới điều kiện tự động để tránh đưa cổ phiếu yếu vào danh sách.")
+        st.warning("Hiện chưa có mã nào vượt đủ 3 lớp. Hãy xem số lượng từng lớp bên dưới để biết điều kiện nào đang loại nhiều mã nhất.")
+        layer_counts = {col: int((rank_all[col] == "Đạt").sum()) for col in ["Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá"] if col in rank_all.columns}
+        st.write(layer_counts)
     else:
         show = candidates[["Hạng thiết lập", "Mã", "Giá", "Điểm thiết lập",
                            "PSCA - Price", "PSCA - Structure", "PSCA - Context", "PSCA - Action",
