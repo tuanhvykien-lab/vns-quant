@@ -129,6 +129,35 @@ def score_cross_section(data):
     return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
 
+def apply_two_stage_selection(data, min_quant_score=40):
+    """Stage 1: quality/trend/liquidity-risk gate. Stage 2: rank positive score per unit volatility."""
+    df = data.copy()
+    vol = pd.to_numeric(df["Volatility 20P"], errors="coerce")
+    vol_median = vol[vol > 0].median()
+    if not np.isfinite(vol_median):
+        vol_median = np.inf
+    df["Volatility trung vị rổ"] = vol_median
+    df["Đạt bộ lọc"] = (
+        (df["Quant Score"] >= min_quant_score) &
+        (df["Return 20P"] > 0) &
+        (df["Return 60P"] > 0) &
+        (df["Trên SMA50"]) &
+        (df["Tín hiệu"].isin(["Tích cực", "Tích cực mạnh"])) &
+        (vol > 0) & (vol <= vol_median)
+    )
+    # This is a risk-efficiency ranking proxy, not a forecast or expected return.
+    df["Điểm hiệu quả rủi ro"] = (
+        df["Quant Score"].clip(lower=0) / vol.clip(lower=0.05)
+    ).replace([np.inf, -np.inf], np.nan)
+    candidates = df[df["Đạt bộ lọc"]].copy()
+    candidates = candidates.sort_values(
+        ["Điểm hiệu quả rủi ro", "Quant Score"],
+        ascending=[False, False]
+    ).reset_index(drop=True)
+    candidates.insert(0, "Hạng hiệu quả RR", np.arange(1, len(candidates) + 1))
+    return df, candidates
+
+
 def run_walk_forward(price_map, max_positions=10, cost_bps=15):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
     close_panel = pd.concat(
@@ -152,9 +181,8 @@ def run_walk_forward(price_map, max_positions=10, cost_bps=15):
             continue
 
         ranked = score_cross_section(pd.DataFrame(records))
-        selected = ranked[
-            (ranked["Quant Score"] > 0) & ranked["Trên SMA50"]
-        ].head(max_positions).copy()
+        _, candidates = apply_two_stage_selection(ranked)
+        selected = candidates.head(max_positions).copy()
 
         current_weights = {}
         if not selected.empty:
@@ -251,12 +279,13 @@ if not records:
     st.stop()
 
 rank = score_cross_section(pd.DataFrame(records))
-rank.insert(0, "Hạng", np.arange(1, len(rank) + 1))
+rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
+rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/30 mã • Cache 30 phút")
 
-top20 = rank.head(20).copy()
-eligible = top20[(top20["Quant Score"] > 0) & top20["Trên SMA50"]].head(max_positions).copy()
+top20 = rank.sort_values("Quant Score", ascending=False).head(20).copy()
+eligible = candidates.head(max_positions).copy()
 if not eligible.empty:
     inv_vol = 1 / eligible["Volatility 20P"].replace(0, np.nan)
     weights = (inv_vol / inv_vol.sum()).fillna(1 / len(eligible))
@@ -266,19 +295,32 @@ if not eligible.empty:
 
 tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
-    st.subheader("20 cổ phiếu có Quant Score cao nhất")
-    show = top20[["Hạng", "Mã", "Giá", "Quant Score", "Tín hiệu", "Return 20P", "Return 60P",
+    st.subheader("Top 20 theo Quant Score")
+    st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
+    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu", "Return 20P", "Return 60P",
                   "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
     for col in ["Return 20P", "Return 60P", "Volatility 20P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
     show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
     show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
     st.dataframe(show, use_container_width=True, hide_index=True)
+    st.subheader(f"Danh sách đạt bộ lọc hai tầng: {len(candidates)} mã")
+    if candidates.empty:
+        st.warning("Hiện chưa có mã nào đạt toàn bộ bộ lọc. Không nới tiêu chí chỉ để đủ số lượng.")
+    else:
+        st.dataframe(
+            candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "Điểm hiệu quả rủi ro",
+                        "Tín hiệu", "Return 20P", "Return 60P", "Volatility 20P", "Trên SMA50"]],
+            use_container_width=True, hide_index=True
+        )
+        st.download_button("Tải danh sách đạt bộ lọc CSV",
+                           candidates.to_csv(index=False).encode("utf-8-sig"),
+                           "vns_quant_filtered.csv", "text/csv")
     st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
                        "vns_quant_top20.csv", "text/csv")
 with tab2:
     st.subheader("Danh mục mô phỏng tối đa 10 mã")
-    st.caption("Chọn trong Top 20, điểm dương và giá trên SMA50; phân bổ theo nghịch đảo biến động 20 phiên.")
+    st.caption("Chỉ lấy mã đạt bộ lọc hai tầng; ưu tiên Quant Score cao, động lượng 20/60 phiên dương, trên SMA50 và biến động không vượt trung vị rổ. Xếp hạng cuối theo Quant Score/Volatility 20P.")
     if eligible.empty:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
@@ -302,9 +344,15 @@ with tab3:
     **Trọng số thử nghiệm:** Momentum 30%, Trend 25%, Reversal 10%, Liquidity 15%, Risk 20%.
     Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
 
-    **Lộ trình nghiên cứu trước khi gọi là mô hình quant hoàn chỉnh:** lưu dữ liệu point-in-time, kiểm định walk-forward, tính phí/thuế/trượt giá, kiểm tra survivorship/look-ahead bias, sau đó mới thử ML và chỉ giữ mô hình nếu cải thiện kết quả ngoài mẫu.
+    **Bộ lọc hai tầng hiện tại**
+    1. Chất lượng: Quant Score từ 40, tín hiệu tích cực, Return 20P và 60P dương, giá trên SMA50.
+    2. Rủi ro: Volatility 20P không vượt trung vị của rổ đang có dữ liệu.
+    3. Xếp hạng: Điểm hiệu quả rủi ro = Quant Score / Volatility 20P; đây chỉ là thước đo xếp hạng tương đối, không phải lợi suất kỳ vọng hay xác suất sinh lời.
+
+    **Lưu ý kiểm định:** bộ lọc được áp dụng trong backtest cuốn chiếu, nhưng vẫn cần dữ liệu point-in-time, kiểm tra survivorship/look-ahead bias và mô phỏng đầy đủ phí, thuế, trượt giá trước khi đánh giá hiệu quả thực tế.
     """)
     st.write(f"Mã tải thành công: {len(price_map)}/30")
+    st.write(f"Mã đạt bộ lọc hai tầng hiện tại: {len(candidates)}")
     if failed:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
 
