@@ -145,6 +145,7 @@ def apply_two_stage_selection(data, min_quant_score=30):
     df["Đạt bộ lọc"] = (
         (df["Quant Score"] >= min_quant_score) &
         (df["Return 20P"] > 0) &
+        (df["Giá"] > df["SMA20"]) &
         (df["Trên SMA50"]) &
         (vol > 0) & (vol <= vol_cutoff)
     )
@@ -325,7 +326,7 @@ with tab1:
                        "vns_quant_top20.csv", "text/csv")
 with tab2:
     st.subheader("Danh mục mô phỏng tối đa 10 mã")
-    st.caption("Bộ lọc ứng viên: Quant Score ≥ 30, Return 20P dương, giá trên SMA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng; Return 60P là thông tin xác nhận, không còn là điều kiện loại cứng.")
+    st.caption("Bộ lọc ứng viên: Quant Score ≥ 30, Return 20P dương, giá trên MA20 và MA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng; Return 60P là thông tin xác nhận, không còn là điều kiện loại cứng.")
     if eligible.empty:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
@@ -350,7 +351,7 @@ with tab3:
     Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
 
     **Bộ lọc hai tầng hiện tại**
-    1. Chất lượng: Quant Score từ 30, Return 20P dương, giá trên SMA50.
+    1. Chất lượng: Quant Score từ 30, Return 20P dương, giá trên MA20 và MA50.
     2. Rủi ro: Volatility 20P không vượt phân vị 75% của rổ đang có dữ liệu.
     3. Xếp hạng: Điểm hiệu quả rủi ro = Quant Score / Volatility 20P; đây chỉ là thước đo xếp hạng tương đối, không phải lợi suất kỳ vọng hay xác suất sinh lời.
 
