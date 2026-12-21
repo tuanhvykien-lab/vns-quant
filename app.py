@@ -179,6 +179,36 @@ def make_features(symbol, frame, market_frame=None):
         vcp_atrs.append(float(tr_series.iloc[start_idx:start_idx+40].mean()/base))
     range_contracts = all(b <= a*0.95 for a,b in zip(vcp_ranges[:-1],vcp_ranges[1:]))
     atr_contracts = all(b <= a*0.95 for a,b in zip(vcp_atrs[:-1],vcp_atrs[1:]))
+
+    # Detect confirmed local swing highs/lows (5-session neighborhood), then
+    # measure the last three peak-to-trough pullbacks. Their depths must shrink.
+    pivots = []
+    for i in range(5, len(frame)-5):
+        h_window = high_series.iloc[i-5:i+6]
+        l_window = low_series.iloc[i-5:i+6]
+        if high_series.iloc[i] >= h_window.max():
+            pivots.append((i, "H", float(high_series.iloc[i])))
+        if low_series.iloc[i] <= l_window.min():
+            pivots.append((i, "L", float(low_series.iloc[i])))
+    pivots.sort(key=lambda x: x[0])
+    alternating = []
+    for pivot in pivots:
+        if alternating and alternating[-1][1] == pivot[1]:
+            if (pivot[1] == "H" and pivot[2] > alternating[-1][2]) or (pivot[1] == "L" and pivot[2] < alternating[-1][2]):
+                alternating[-1] = pivot
+        else:
+            alternating.append(pivot)
+    pullback_depths = []
+    for j in range(len(alternating)-1):
+        first, second = alternating[j], alternating[j+1]
+        if first[1] == "H" and second[1] == "L" and first[2] > 0:
+            pullback_depths.append((first[2]-second[2])/first[2])
+    last_pullbacks = pullback_depths[-3:]
+    pullback_contracts = bool(
+        len(last_pullbacks) == 3 and
+        last_pullbacks[1] <= last_pullbacks[0]*0.90 and
+        last_pullbacks[2] <= last_pullbacks[1]*0.90
+    )
     vol_dry_ratio = v.tail(20).mean()/max(v.iloc[-60:-20].mean(),1)
     high120 = high_series.tail(120).max()
     distance_from_high = max(high120-c.iloc[-1],0)/max(high120,1)
@@ -190,9 +220,9 @@ def make_features(symbol, frame, market_frame=None):
     volume_points = float(np.clip((1.10-vol_dry_ratio)/0.50,0,1)*25) if pd.notna(vol_dry_ratio) else 0.0
     proximity_points = float(np.clip((0.08-distance_from_high)/0.08,0,1)*20)
     vcp_score_raw = range_points+atr_points+volume_points+proximity_points
-    vcp_pass = bool(trend_for_vcp and range_contracts and atr_contracts and volume_dry and near_pivot and vcp_score_raw>=65)
+    vcp_pass = bool(trend_for_vcp and pullback_contracts and range_contracts and atr_contracts and volume_dry and near_pivot and vcp_score_raw>=65)
     vcp_score = float(vcp_score_raw if vcp_pass else 0.0)
-    vcp_label = "Đạt VCP định lượng" if vcp_pass else "Không đạt VCP"
+    vcp_label = "Ứng viên VCP" if vcp_pass else "Không đạt VCP"
 
     return {
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
@@ -213,6 +243,7 @@ def make_features(symbol, frame, market_frame=None):
         "VCP Điểm co hẹp": range_points, "VCP Điểm ATR": atr_points,
         "VCP Điểm khối lượng": volume_points, "VCP Điểm vị trí": proximity_points,
         "VCP Range co hẹp": range_contracts, "VCP ATR co hẹp": atr_contracts,
+        "VCP Nhịp điều chỉnh co hẹp": pullback_contracts, "VCP Độ sâu 3 nhịp": pullback_depths[-3:],
         "VCP Xu hướng": trend_for_vcp, "VCP Khối lượng cạn": volume_dry,
         "VCP Tỷ lệ KL": vol_dry_ratio,
         "Trên SMA50": bool(c.iloc[-1] > sma50),
