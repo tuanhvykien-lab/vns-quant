@@ -126,6 +126,148 @@ def safe_zscore(series):
     z = (s - med) / (1.4826 * mad)
     return z.clip(-2.5, 2.5) / 2.5
 
+
+def detect_vcp(frame):
+    """Detect strict and forming Minervini-style VCP setups from the latest 60-120 sessions."""
+    data = frame.tail(120).copy()
+    close = pd.to_numeric(data["Close"], errors="coerce")
+    high = pd.to_numeric(data["High"], errors="coerce")
+    low = pd.to_numeric(data["Low"], errors="coerce")
+    volume = pd.to_numeric(data["Volume"], errors="coerce").fillna(0)
+    empty = {
+        "label": "Không đạt VCP", "score": 0.0, "count": 0, "depths": [],
+        "pivot": np.nan, "pivot_distance": np.nan, "volume_ratio": np.nan,
+        "atr_ratio": np.nan, "tightness": np.nan, "strict_trend": False,
+        "early_trend": False, "descending": False, "volume_dry": False,
+        "breakout": False,
+    }
+    if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
+        return empty
+
+    # Confirmed local swing points; use a 7-session neighborhood to reduce noisy pivots.
+    swings = []
+    for i in range(3, len(data) - 3):
+        is_high = high.iloc[i] >= high.iloc[i-3:i+4].max()
+        is_low = low.iloc[i] <= low.iloc[i-3:i+4].min()
+        if is_high and not is_low:
+            swings.append((i, "H", float(high.iloc[i])))
+        elif is_low and not is_high:
+            swings.append((i, "L", float(low.iloc[i])))
+    alternating = []
+    for point in swings:
+        if alternating and alternating[-1][1] == point[1]:
+            if ((point[1] == "H" and point[2] > alternating[-1][2]) or
+                    (point[1] == "L" and point[2] < alternating[-1][2])):
+                alternating[-1] = point
+        else:
+            alternating.append(point)
+
+    contractions = []
+    for j in range(len(alternating) - 1):
+        peak, trough = alternating[j], alternating[j + 1]
+        if peak[1] == "H" and trough[1] == "L" and peak[2] > 0:
+            depth = (peak[2] - trough[2]) / peak[2]
+            if 0.015 <= depth <= 0.45:
+                contractions.append({
+                    "peak_i": peak[0], "trough_i": trough[0],
+                    "peak": peak[2], "trough": trough[2], "depth": float(depth)
+                })
+    contractions = contractions[-4:]
+    depths = [x["depth"] for x in contractions]
+    count = len(depths)
+    descending = bool(
+        count >= 2 and all(depths[k] <= depths[k-1] * 1.15
+                            for k in range(1, count))
+    )
+    if count:
+        last = contractions[-1]
+        pivot = float(last["peak"])
+        # A completed final contraction should be recent; forming patterns may still be tightening.
+        final_age = len(data) - 1 - last["trough_i"]
+        vol_last = volume.iloc[last["peak_i"]:last["trough_i"] + 1].mean()
+        prev_vols = [
+            volume.iloc[x["peak_i"]:x["trough_i"] + 1].mean()
+            for x in contractions[:-1]
+        ]
+        prior_vol = float(np.mean(prev_vols[-2:])) if prev_vols else np.nan
+    else:
+        pivot, final_age, vol_last, prior_vol = np.nan, 999, np.nan, np.nan
+
+    vol_base = float(volume.tail(50).mean()) if len(volume) >= 50 else float(volume.mean())
+    vol_ref = prior_vol if pd.notna(prior_vol) and prior_vol > 0 else vol_base
+    volume_ratio = float(vol_last / max(vol_ref, 1.0)) if pd.notna(vol_last) else np.nan
+    volume_dry = bool(pd.notna(volume_ratio) and volume_ratio <= 0.90)
+
+    prev_close = close.shift(1)
+    true_range = pd.concat([
+        high - low, (high - prev_close).abs(), (low - prev_close).abs()
+    ], axis=1).max(axis=1)
+    atr14 = true_range.rolling(14).mean().iloc[-1]
+    atr50 = true_range.rolling(50).mean().iloc[-1]
+    atr_ratio = float(atr14 / atr50) if pd.notna(atr14) and pd.notna(atr50) and atr50 > 0 else np.nan
+    tightness = float((high.tail(15).max() - low.tail(15).min()) / max(close.iloc[-1], 1))
+
+    # Minervini Trend Template approximation, evaluated with available daily history.
+    full_close = pd.to_numeric(frame["Close"], errors="coerce")
+    ma50 = full_close.rolling(50).mean()
+    ma150 = full_close.rolling(150).mean()
+    ma200 = full_close.rolling(200).mean()
+    last = float(full_close.iloc[-1])
+    ma50_now = ma50.iloc[-1]
+    ma150_now = ma150.iloc[-1]
+    ma200_now = ma200.iloc[-1]
+    ma50_20 = ma50.iloc[-21] if len(ma50) >= 21 else np.nan
+    ma200_20 = ma200.iloc[-21] if len(ma200) >= 21 else np.nan
+    high252 = full_close.tail(252).max()
+    low252 = full_close.tail(252).min()
+    trend_core = bool(
+        pd.notna(ma50_now) and pd.notna(ma150_now) and
+        last > ma50_now and ma50_now > ma150_now and ma50_now > ma50_20
+    )
+    strict_trend = bool(
+        trend_core and pd.notna(ma200_now) and pd.notna(ma200_20) and
+        ma150_now > ma200_now and ma200_now > ma200_20 and
+        last >= 1.25 * low252 and last >= 0.75 * high252
+    )
+    early_trend = trend_core and (pd.isna(ma200_now) or ma150_now > ma200_now * 0.97)
+
+    pivot_distance = float((pivot - last) / pivot) if pd.notna(pivot) and pivot > 0 else np.nan
+    near_pivot = bool(pd.notna(pivot_distance) and -0.05 <= pivot_distance <= 0.08)
+    breakout = bool(
+        pd.notna(pivot) and last >= pivot and last <= pivot * 1.05 and
+        pd.notna(vol_base) and volume.iloc[-1] >= 1.4 * max(vol_base, 1)
+    )
+    recent_final = final_age <= 25
+    strict = bool(
+        strict_trend and descending and count >= 2 and recent_final and
+        volume_dry and tightness <= 0.08 and near_pivot
+    )
+    forming = bool(
+        early_trend and descending and count >= 2 and recent_final and
+        (volume_dry or (pd.notna(atr_ratio) and atr_ratio <= 0.95)) and
+        tightness <= 0.12 and near_pivot
+    )
+
+    contraction_score = (
+        float(np.clip(1 - depths[-1] / max(depths[0], 1e-6), 0, 1) * 40)
+        if count >= 2 else 0.0
+    )
+    volume_score = float(np.clip(1 - volume_ratio, 0, 1) * 25) if pd.notna(volume_ratio) else 0.0
+    tightness_score = float(np.clip(1 - tightness / 0.15, 0, 1) * 20)
+    trend_score = 15.0 if strict_trend else (10.0 if early_trend else 0.0)
+    score = round(contraction_score + volume_score + tightness_score + trend_score, 1)
+    label = "VCP chuẩn" if strict else ("VCP đang hình thành" if forming else "Không đạt VCP")
+
+    return {
+        "label": label, "score": score, "count": count, "depths": depths,
+        "pivot": pivot, "pivot_distance": pivot_distance,
+        "volume_ratio": volume_ratio, "atr_ratio": atr_ratio,
+        "tightness": tightness, "strict_trend": strict_trend,
+        "early_trend": early_trend, "descending": descending,
+        "volume_dry": volume_dry, "breakout": breakout,
+    }
+
+
 def make_features(symbol, frame, market_frame=None):
     c = frame["Close"].astype(float)
     v = frame["Volume"].astype(float)
@@ -189,67 +331,23 @@ def make_features(symbol, frame, market_frame=None):
         rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
         rs120 = ret120 - market_ret120 if pd.notna(market_ret120) else np.nan
 
-    # Strict quantitative VCP candidate check over 120 sessions.
-    high_series = frame["High"].astype(float)
-    low_series = frame["Low"].astype(float)
-    prev_c = c.shift(1)
-    tr_series = pd.concat([
-        high_series - low_series,
-        (high_series - prev_c).abs(),
-        (low_series - prev_c).abs()
-    ], axis=1).max(axis=1)
-    vcp_ranges, vcp_atrs = [], []
-    for start_idx in [len(frame)-120, len(frame)-80, len(frame)-40]:
-        seg = frame.iloc[start_idx:start_idx+40]
-        base = max(seg["Close"].astype(float).mean(), 1)
-        vcp_ranges.append(float((seg["High"].max()-seg["Low"].min())/base))
-        vcp_atrs.append(float(tr_series.iloc[start_idx:start_idx+40].mean()/base))
-    range_contracts = all(b <= a*0.95 for a,b in zip(vcp_ranges[:-1],vcp_ranges[1:]))
-    atr_contracts = all(b <= a*0.95 for a,b in zip(vcp_atrs[:-1],vcp_atrs[1:]))
-
-    # Detect confirmed local swing highs/lows (5-session neighborhood), then
-    # measure the last three peak-to-trough pullbacks. Their depths must shrink.
-    pivots = []
-    for i in range(5, len(frame)-5):
-        h_window = high_series.iloc[i-5:i+6]
-        l_window = low_series.iloc[i-5:i+6]
-        if high_series.iloc[i] >= h_window.max():
-            pivots.append((i, "H", float(high_series.iloc[i])))
-        if low_series.iloc[i] <= l_window.min():
-            pivots.append((i, "L", float(low_series.iloc[i])))
-    pivots.sort(key=lambda x: x[0])
-    alternating = []
-    for pivot in pivots:
-        if alternating and alternating[-1][1] == pivot[1]:
-            if (pivot[1] == "H" and pivot[2] > alternating[-1][2]) or (pivot[1] == "L" and pivot[2] < alternating[-1][2]):
-                alternating[-1] = pivot
-        else:
-            alternating.append(pivot)
-    pullback_depths = []
-    for j in range(len(alternating)-1):
-        first, second = alternating[j], alternating[j+1]
-        if first[1] == "H" and second[1] == "L" and first[2] > 0:
-            pullback_depths.append((first[2]-second[2])/first[2])
-    last_pullbacks = pullback_depths[-3:]
-    pullback_contracts = bool(
-        len(last_pullbacks) == 3 and
-        last_pullbacks[1] <= last_pullbacks[0]*0.90 and
-        last_pullbacks[2] <= last_pullbacks[1]*0.90
-    )
-    vol_dry_ratio = v.tail(20).mean()/max(v.iloc[-60:-20].mean(),1)
-    high120 = high_series.tail(120).max()
-    distance_from_high = max(high120-c.iloc[-1],0)/max(high120,1)
-    trend_for_vcp = bool(pd.notna(sma150) and pd.notna(sma50_20ago) and c.iloc[-1]>sma50>sma150 and sma50>sma50_20ago)
-    volume_dry = bool(pd.notna(vol_dry_ratio) and vol_dry_ratio<=0.90)
-    near_pivot = bool(distance_from_high<=0.08)
-    range_points = float(sum(b<a for a,b in zip(vcp_ranges[:-1],vcp_ranges[1:]))/2*30)
-    atr_points = float(sum(b<a for a,b in zip(vcp_atrs[:-1],vcp_atrs[1:]))/2*25)
-    volume_points = float(np.clip((1.10-vol_dry_ratio)/0.50,0,1)*25) if pd.notna(vol_dry_ratio) else 0.0
-    proximity_points = float(np.clip((0.08-distance_from_high)/0.08,0,1)*20)
-    vcp_score_raw = range_points+atr_points+volume_points+proximity_points
-    vcp_pass = bool(trend_for_vcp and pullback_contracts and range_contracts and atr_contracts and volume_dry and near_pivot and vcp_score_raw>=65)
-    vcp_score = float(vcp_score_raw if vcp_pass else 0.0)
-    vcp_label = "Ứng viên VCP" if vcp_pass else "Không đạt VCP"
+    # Mark Minervini VCP detector: strict setup and early-forming setup.
+    vcp_info = detect_vcp(frame)
+    vcp_score = vcp_info["score"]
+    vcp_label = vcp_info["label"]
+    vcp_pass = vcp_label == "VCP chuẩn"
+    vcp_ranges = vcp_info["depths"]
+    vcp_atrs = [vcp_info["atr_ratio"]] if pd.notna(vcp_info["atr_ratio"]) else []
+    range_contracts = vcp_info["descending"]
+    atr_contracts = bool(pd.notna(vcp_info["atr_ratio"]) and vcp_info["atr_ratio"] <= 0.95)
+    pullback_contracts = vcp_info["descending"]
+    trend_for_vcp = vcp_info["strict_trend"] or vcp_info["early_trend"]
+    volume_dry = vcp_info["volume_dry"]
+    vol_dry_ratio = vcp_info["volume_ratio"]
+    range_points = float(np.clip(1 - (vcp_info["depths"][-1] / max(vcp_info["depths"][0], 1e-6)), 0, 1) * 40) if len(vcp_info["depths"]) >= 2 else 0.0
+    atr_points = float(np.clip(1 - vcp_info["atr_ratio"], 0, 1) * 25) if pd.notna(vcp_info["atr_ratio"]) else 0.0
+    volume_points = float(np.clip(1 - vol_dry_ratio, 0, 1) * 20) if pd.notna(vol_dry_ratio) else 0.0
+    proximity_points = float(np.clip(1 - abs(vcp_info["pivot_distance"]) / 0.08, 0, 1) * 15) if pd.notna(vcp_info["pivot_distance"]) else 0.0
 
     return {
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
@@ -264,15 +362,16 @@ def make_features(symbol, frame, market_frame=None):
         "Risk-adjusted Momentum": (0.5 * ret20 / max(vol20, 0.01) + 0.5 * ret60 / max(vol60, 0.01)),
         "Signal Stability": signal_stability,
         "VCP Score": vcp_score, "VCP": vcp_label,
-        "VCP Đạt": vcp_pass,
-        "VCP Co hẹp 1": vcp_ranges[0], "VCP Co hẹp 2": vcp_ranges[1], "VCP Co hẹp 3": vcp_ranges[2],
-        "VCP ATR 1": vcp_atrs[0], "VCP ATR 2": vcp_atrs[1], "VCP ATR 3": vcp_atrs[2],
+        "VCP Đạt": vcp_pass, "VCP Số nhịp": vcp_info["count"],
+        "VCP Độ sâu": " → ".join(f"{x:.1%}" for x in vcp_info["depths"]),
+        "VCP Pivot": vcp_info["pivot"], "VCP Cách Pivot": vcp_info["pivot_distance"],
+        "VCP Độ chặt 15P": vcp_info["tightness"], "VCP ATR ratio": vcp_info["atr_ratio"],
         "VCP Điểm co hẹp": range_points, "VCP Điểm ATR": atr_points,
         "VCP Điểm khối lượng": volume_points, "VCP Điểm vị trí": proximity_points,
         "VCP Range co hẹp": range_contracts, "VCP ATR co hẹp": atr_contracts,
-        "VCP Nhịp điều chỉnh co hẹp": pullback_contracts, "VCP Độ sâu 3 nhịp": pullback_depths[-3:],
+        "VCP Nhịp điều chỉnh co hẹp": pullback_contracts, "VCP Độ sâu 3 nhịp": vcp_info["depths"][-3:],
         "VCP Xu hướng": trend_for_vcp, "VCP Khối lượng cạn": volume_dry,
-        "VCP Tỷ lệ KL": vol_dry_ratio,
+        "VCP Tỷ lệ KL": vol_dry_ratio, "VCP Breakout": vcp_info["breakout"],
         "Trên SMA50": bool(c.iloc[-1] > sma50),
         "Trên SMA100": bool(c.iloc[-1] > sma100),
     }
@@ -689,7 +788,7 @@ c2.metric("Chờ điểm mua", int(action_counts.get("Chờ điểm mua", 0)))
 c3.metric("Theo dõi", int(action_counts.get("Theo dõi", 0)))
 c4.metric("Đứng ngoài", int(action_counts.get("Đứng ngoài", 0)))
 
-tab0, tab1, tab2 = st.tabs(["🎯 Cơ hội PSCA", "📋 Toàn bộ mã theo PSCA", "📖 Phương pháp PSCA"])
+tab0, tab1, tab2, tab3, tab4 = st.tabs(["🎯 Cơ hội PSCA", "📋 Toàn bộ mã theo PSCA", "🔎 Bộ lọc VCP", "📖 Phương pháp", "🧪 Backtest"])
 
 def show_psca_table(data, key):
     cols = [
@@ -711,6 +810,44 @@ def show_psca_table(data, key):
         key=f"download_psca_{key}",
     )
 
+
+with tab2:
+    st.subheader("Sàng lọc VCP theo Mark Minervini")
+    vcp_data = psca[psca["VCP"].isin(["VCP chuẩn", "VCP đang hình thành"])].copy()
+    vcp_data = vcp_data.sort_values(["VCP", "VCP Score"], ascending=[True, False])
+    standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
+    forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
+    breakout_count = int(vcp_data["VCP Breakout"].fillna(False).sum())
+    a, b, c = st.columns(3)
+    a.metric("VCP chuẩn", standard_count)
+    b.metric("VCP đang hình thành", forming_count)
+    c.metric("Đang breakout", breakout_count)
+    st.caption(
+        "VCP được nhận diện độc lập với phân loại PSCA. Bộ lọc không tự động loại mã khỏi PSCA "
+        "và không phát lệnh mua/bán. Vũ trụ vẫn gồm HOSE, HNX, UPCoM và thanh khoản bình quân "
+        "20 phiên tối thiểu 5 tỷ đồng/ngày."
+    )
+    if vcp_data.empty:
+        st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này.")
+    else:
+        cols = [
+            "Mã", "Giá", "VCP", "VCP Score", "VCP Số nhịp", "VCP Độ sâu",
+            "VCP Pivot", "VCP Cách Pivot", "VCP Độ chặt 15P",
+            "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
+        ]
+        view = vcp_data[cols].copy()
+        view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+        view["VCP Pivot"] = view["VCP Pivot"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+        for col in ["VCP Cách Pivot", "VCP Độ chặt 15P", "VCP Tỷ lệ KL", "Relative Strength 120P"]:
+            view[col] = view[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+        view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+        st.dataframe(view, use_container_width=True, hide_index=True)
+        st.download_button(
+            "Tải danh sách VCP CSV",
+            vcp_data.to_csv(index=False).encode("utf-8-sig"),
+            "vns_quant_vcp.csv", "text/csv", key="download_vcp"
+        )
+
 with tab0:
     st.subheader("Cổ phiếu có hành động PSCA tích cực")
     opportunities = psca[psca["PSCA - Action"].isin(["Breakout xác nhận", "Chờ điểm mua", "Theo dõi"])].copy()
@@ -724,9 +861,9 @@ with tab1:
     st.caption("Danh sách không bị lọc trước bằng Quant Score hoặc VCP. Các mã được phân loại trực tiếp theo Price, Structure, Context và Action.")
     show_psca_table(psca, "all")
 
-with tab2:
+with tab3:
     st.markdown("""
-    **PSCA — phương pháp duy nhất dùng để phân loại cổ phiếu**
+    **PSCA — phương pháp dùng để phân loại cổ phiếu**
 
     - **Thời gian nghiên cứu:** tập trung 3–6 tháng gần nhất, tương đương khoảng 60–120 phiên giao dịch; vẫn tải lịch sử dài hơn để tính các đường trung bình cần thiết.
     - **Price (Giá):** Tốt khi giá nằm trên cả MA50 và MA100; Trung bình khi giá trên MA100; Yếu khi giá không vượt MA100.
@@ -737,6 +874,13 @@ with tab2:
     **Thứ tự ưu tiên:** Breakout xác nhận → Chờ điểm mua → Theo dõi → Đứng ngoài. PSCA là hệ thống sàng lọc và hỗ trợ quyết định, không phải lệnh mua/bán tự động.
 
     **Phạm vi dữ liệu:** HOSE, HNX và UPCoM; chỉ giữ mã có dữ liệu đủ dài và giá trị giao dịch bình quân 20 phiên từ 5 tỷ đồng/ngày. Nguồn giá hiện tại là Yahoo Finance, nên có thể thiếu mã hoặc dữ liệu chậm.
+
+    **VCP theo Mark Minervini — hai trạng thái:**
+    - **VCP chuẩn:** xu hướng kiểu Trend Template (giá trên MA50, MA50 trên MA150, MA150 trên MA200, MA200 đi lên; giá nằm trong vùng 25% so với đỉnh 52 tuần và cao hơn ít nhất 25% so với đáy 52 tuần), tối thiểu 2 nhịp co hẹp giảm dần, khối lượng co lại, nền 15 phiên chặt không quá 8%, giá cách Pivot không quá 8%.
+    - **VCP đang hình thành:** xu hướng tăng sớm hơn, tối thiểu 2 nhịp co hẹp giảm dần, độ chặt tối đa 12%, có dấu hiệu cạn cung qua volume hoặc ATR và ở gần Pivot.
+    - **Pivot:** đỉnh của nhịp co hẹp cuối; breakout được đánh dấu riêng khi giá vượt Pivot không quá 5% với khối lượng phiên ít nhất 1,4 lần trung bình 50 phiên.
+    - **Thời gian:** dùng tối đa 120 phiên gần nhất để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
+    - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, không thay thế việc xem biểu đồ. Relative Strength 120 phiên là proxy so với VN-Index; chưa phải RS Rating percentile chính thức của Minervini.
     """)
     st.write(f"Danh sách mã từ nguồn: {len(UNIVERSE)}")
     st.write(f"Mã tải được: {len(price_map)}")
@@ -744,10 +888,10 @@ with tab2:
     if failed:
         st.write("Mã thiếu dữ liệu giá: " + ", ".join(failed))
 
-st.caption("VNS Quant 4.0 • PSCA-only • Không tự động đặt lệnh")
+st.caption("VNS Quant 4.0 • PSCA + VCP • Không tự động đặt lệnh")
 
 
-with tab3:
+with tab4:
     st.subheader("Kiểm định cuốn chiếu 20 phiên")
     st.caption(
         "Mỗi lần tái cân bằng, mô hình tính lại 5 nhóm nhân tố bằng dữ liệu có sẵn đến ngày đó, "
