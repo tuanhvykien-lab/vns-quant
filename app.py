@@ -117,9 +117,16 @@ def make_features(symbol, frame, market_frame=None):
     rs60 = np.nan
     if market_frame is not None and not market_frame.empty:
         market_close = market_frame["Close"].astype(float).dropna()
-        aligned_market = market_close.reindex(c.index).ffill()
-        market_ret20 = aligned_market.pct_change(20).iloc[-1]
-        market_ret60 = aligned_market.pct_change(60).iloc[-1]
+        # Align on the combined calendar so benchmark observations are carried
+        # onto each stock's trading dates before computing 20/60-session returns.
+        combined = pd.concat(
+            [c.rename("stock"), market_close.rename("market")], axis=1
+        ).sort_index()
+        aligned_market = combined["market"].ffill().reindex(c.index)
+        market_ret20_series = aligned_market.pct_change(20, fill_method=None)
+        market_ret60_series = aligned_market.pct_change(60, fill_method=None)
+        market_ret20 = market_ret20_series.iloc[-1]
+        market_ret60 = market_ret60_series.iloc[-1]
         rs20 = ret20 - market_ret20 if pd.notna(market_ret20) else np.nan
         rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
 
@@ -325,18 +332,39 @@ if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_market_index():
+    # Yahoo Finance's VN-Index symbol is ^VNINDEX.VN. Handle both possible
+    # MultiIndex column layouts returned by different yfinance versions.
     for ticker in ["^VNINDEX.VN", "^VNINDEX", "VNINDEX.VN"]:
         try:
-            raw = yf.download(ticker, period="2y", interval="1d", auto_adjust=True, progress=False, threads=False, timeout=20)
-            if raw is not None and not raw.empty:
-                if isinstance(raw.columns, pd.MultiIndex):
-                    raw.columns = raw.columns.get_level_values(0)
-                if "Close" in raw.columns:
-                    out = raw[["Close"]].dropna()
-                    if len(out) >= 100:
-                        return out
+            raw = yf.download(
+                ticker, period="2y", interval="1d", auto_adjust=False,
+                progress=False, threads=False, timeout=25, group_by="column"
+            )
+            if raw is None or raw.empty:
+                continue
+            if isinstance(raw.columns, pd.MultiIndex):
+                close = None
+                for level in range(raw.columns.nlevels):
+                    vals = raw.columns.get_level_values(level)
+                    if "Close" in vals:
+                        close = raw.xs("Close", axis=1, level=level)
+                        break
+                if close is None:
+                    continue
+                if isinstance(close, pd.DataFrame):
+                    close = close.iloc[:, 0]
+                out = close.rename("Close").to_frame()
+            elif "Close" in raw.columns:
+                out = raw[["Close"]].copy()
+            else:
+                continue
+            out["Close"] = pd.to_numeric(out["Close"], errors="coerce")
+            out = out.dropna()
+            out = out[~out.index.duplicated(keep="last")].sort_index()
+            if len(out) >= 100:
+                return out
         except Exception:
-            pass
+            continue
     return pd.DataFrame()
 
 with st.spinner("Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút."):
@@ -362,7 +390,12 @@ if market_frame is not None and not market_frame.empty:
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
 rs_available = int(rank["Relative Strength 20P"].notna().sum())
-st.caption(f"Trạng thái VN-Index: {market_regime} • Relative Strength có dữ liệu: {rs_available}/{len(rank)} mã")
+rs60_available = int(rank["Relative Strength 60P"].notna().sum())
+if market_frame is None or market_frame.empty or rs_available == 0:
+    st.warning("Chưa tải được dữ liệu lịch sử VN-Index từ Yahoo Finance; RS 20P/60P tạm thời không thể tính. Kiểm tra trạng thái nguồn dữ liệu.")
+else:
+    st.success(f"VN-Index đã tải {len(market_frame)} phiên • RS 20P: {rs_available}/{len(rank)} mã • RS 60P: {rs60_available}/{len(rank)} mã")
+st.caption(f"Trạng thái VN-Index: {market_regime}")
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
