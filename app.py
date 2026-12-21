@@ -111,8 +111,11 @@ def make_features(symbol, frame, market_frame=None):
         (frame["Low"].astype(float) - prev_close).abs()
     ], axis=1).max(axis=1)
     atr14 = true_range.rolling(14).mean().iloc[-1]
-    vol20 = c.pct_change().rolling(20).std().iloc[-1] * np.sqrt(252)
-    vol60 = c.pct_change().rolling(60).std().iloc[-1] * np.sqrt(252)
+    daily_returns = c.pct_change()
+    vol20 = daily_returns.rolling(20).std().iloc[-1] * np.sqrt(252)
+    vol60 = daily_returns.rolling(60).std().iloc[-1] * np.sqrt(252)
+    rolling_peak60 = c.rolling(60, min_periods=20).max()
+    drawdown60 = (c / rolling_peak60 - 1).tail(60).min()
     avg_value20 = (c * v).rolling(20).mean().iloc[-1]
     avg_value60 = (c * v).rolling(60).mean().iloc[-1]
     volume_ratio = v.tail(5).mean() / max(v.tail(20).mean(), 1)
@@ -190,7 +193,7 @@ def make_features(symbol, frame, market_frame=None):
         "SMA20": sma20, "SMA50": sma50, "SMA100": sma100, "SMA150": sma150,
         "SMA50 20P trước": sma50_20ago, "Đỉnh 20P trước": high20_prev,
         "Khoảng cách đỉnh 60P": distance_high60, "KL breakout": breakout_volume_ratio, "ATR14": atr14,
-        "Volatility 20P": vol20, "Volatility 60P": vol60,
+        "Volatility 20P": vol20, "Volatility 60P": vol60, "Max Drawdown 60P": drawdown60,
         "GTGD TB 20P": avg_value20, "GTGD TB 60P": avg_value60,
         "Volume ratio": volume_ratio, "Abnormal Volume": abnormal_volume,
         "Relative Strength 20P": rs20, "Relative Strength 60P": rs60, "Relative Strength 120P": rs120,
@@ -207,98 +210,63 @@ def make_features(symbol, frame, market_frame=None):
     }
 
 def score_cross_section(data):
+    """Cross-sectional multi-factor ranking; scores are relative within the available universe."""
     df = data.copy()
 
-    # Lớp 1: cổ phiếu dẫn đầu - sức mạnh tương đối 60/120 phiên và xu hướng dài hạn.
-    rs60_rank = df["Relative Strength 60P"].rank(pct=True).fillna(0)
-    rs120_rank = df["Relative Strength 120P"].rank(pct=True).fillna(0)
-    ret60_rank = df["Return 60P"].rank(pct=True).fillna(0)
-    ret120_rank = df["Return 120P"].rank(pct=True).fillna(0)
-    df["Điểm dẫn đầu"] = (
-        0.35 * rs60_rank + 0.35 * rs120_rank +
-        0.15 * ret60_rank + 0.15 * ret120_rank
-    ) * 100
-    trend_ok = (
-        (df["Giá"] > df["SMA50"]) &
-        (df["SMA50"] > df["SMA150"]) &
-        (df["SMA50"] > df["SMA50 20P trước"])
-    )
-    leader_ok = (df["Điểm dẫn đầu"] >= 70) & trend_ok
-    df["Lớp 1 - Dẫn đầu"] = np.where(leader_ok, "Dẫn đầu", "Chưa dẫn đầu")
+    def pct_rank(series, higher_is_better=True):
+        values = pd.to_numeric(series, errors="coerce")
+        if not higher_is_better:
+            values = -values
+        return values.rank(pct=True, method="average").fillna(0.5) * 100
 
-    # Lớp 2: điểm mua - phân biệt breakout có xác nhận và nền tích lũy.
-    breakout = (
-        (df["Giá"] > df["Đỉnh 20P trước"]) &
-        (df["KL breakout"] >= 1.5)
+    # Momentum: relative strength and volatility-adjusted returns.
+    momentum = (
+        0.40 * pct_rank(df["Relative Strength 60P"]) +
+        0.30 * pct_rank(df["Relative Strength 120P"]) +
+        0.15 * pct_rank(df["Return 20P"] / df["Volatility 20P"].replace(0, np.nan)) +
+        0.15 * pct_rank(df["Return 60P"] / df["Volatility 60P"].replace(0, np.nan))
     )
-    accumulation = (
-        (df["Khoảng cách đỉnh 60P"] <= 0.10) &
-        (df["VCP Score"] >= 50) &
-        (df["VCP Tỷ lệ KL"] <= 1.05)
+    # Mean reversion: short-term weakness scaled by realized volatility.
+    mean_reversion = (
+        0.60 * pct_rank(df["Return 5P"] / df["Volatility 20P"].replace(0, np.nan), False) +
+        0.40 * pct_rank(df["Return 20P"] / df["Volatility 60P"].replace(0, np.nan), False)
     )
-    df["Lớp 2 - Điểm mua"] = np.select(
-        [breakout, accumulation],
-        ["Bứt phá có khối lượng", "Đang tích lũy"],
-        default="Chưa có điểm mua rõ"
+    # Statistical pattern: contraction proxy and persistence of constructive sessions.
+    statistical_pattern = (
+        0.50 * pd.to_numeric(df["VCP Score"], errors="coerce").fillna(0).clip(0, 100) +
+        0.30 * pd.to_numeric(df["Signal Stability"], errors="coerce").fillna(0).clip(0, 100) +
+        0.20 * pct_rank(df["VCP Tỷ lệ KL"], False)
     )
-    proximity_score = (1 - (df["Khoảng cách đỉnh 60P"] / 0.15).clip(0, 1)) * 100
-    volume_score = (df["KL breakout"].clip(0, 2) / 2) * 100
-    df["Điểm thiết lập"] = (
-        0.50 * df["VCP Score"].fillna(0) +
-        0.30 * proximity_score.fillna(0) +
-        0.20 * volume_score.fillna(0)
+    # Volume/liquidity: tradability plus a moderate, non-extreme volume regime.
+    liquidity_rank = pct_rank(np.log1p(df["GTGD TB 20P"].clip(lower=0)))
+    volume_ratio = pd.to_numeric(df["Volume ratio"], errors="coerce").replace(0, np.nan)
+    volume_quality = (100 * np.exp(-np.abs(np.log(volume_ratio.clip(lower=0.05) / 1.20)))).clip(0, 100)
+    volume_liquidity = 0.70 * liquidity_rank + 0.30 * volume_quality.fillna(50)
+    # Risk/stability: lower realized volatility and shallower drawdown score better.
+    risk_stability = (
+        0.40 * pct_rank(df["Volatility 20P"], False) +
+        0.30 * pct_rank(df["Volatility 60P"], False) +
+        0.30 * pct_rank(df["Max Drawdown 60P"])
     )
 
-    # Lớp 3: rủi ro - biến động và mức giá đã kéo xa khỏi MA50.
-    vol_rank = df["Volatility 20P"].rank(pct=True).fillna(1)
-    extension = (df["Giá"] / df["SMA50"] - 1).replace([np.inf, -np.inf], np.nan)
-    extension_penalty = ((extension - 0.10) / 0.20).clip(0, 1).fillna(1)
-    df["Điểm an toàn"] = ((1 - vol_rank) * 60 + (1 - extension_penalty) * 40).clip(0, 100)
-    risk_ok = (vol_rank <= 0.75) & (extension <= 0.20)
-    risk_good = (vol_rank <= 0.50) & (extension <= 0.12)
-    df["Lớp 3 - Rủi ro"] = np.select(
-        [risk_good, risk_ok],
-        ["Tốt", "Trung bình"],
-        default="Cao"
-    )
-
-    # Overall score combines the three layers; it is a ranking score, not a probability.
-    composite = (
-        0.50 * (df["Điểm dẫn đầu"] / 100) +
-        0.30 * (df["Điểm thiết lập"] / 100) +
-        0.20 * (df["Điểm an toàn"] / 100)
-    )
-    df["Quant Score"] = ((composite - 0.5) * 200).clip(-100, 100).round(1)
-    # Phân nhóm theo đúng mục tiêu sử dụng:
-    # A: cổ phiếu dẫn đầu + breakout/tích lũy đạt chuẩn + rủi ro chấp nhận được.
-    # B: xu hướng dài hạn tốt, RS dương và rủi ro chấp nhận được, nhưng chưa có điểm mua đẹp.
-    # C: có ít nhất một dấu hiệu tích cực nhưng chưa đủ điều kiện A/B.
-    rs_positive = (df["Relative Strength 60P"] > 0) | (df["Relative Strength 120P"] > 0)
-    strong_setup = df["Lớp 2 - Điểm mua"].isin(["Bứt phá có khối lượng", "Đang tích lũy"])
-    group_a = leader_ok & strong_setup & risk_ok
-    group_b = trend_ok & rs_positive & (df["Điểm dẫn đầu"] >= 50) & risk_ok & ~strong_setup
-    positive_hint = (
-        trend_ok |
-        rs_positive |
-        (df["Return 60P"] > 0) |
-        (df["VCP Score"] >= 45)
-    )
-    df["Nhóm"] = np.select(
-        [group_a, group_b, positive_hint],
-        ["A - Tiềm năng mạnh", "B - Đang tăng", "C - Theo dõi"],
-        default="Không đạt"
-    )
+    df["Momentum"] = momentum.clip(0, 100)
+    df["Mean Reversion"] = mean_reversion.clip(0, 100)
+    df["Statistical Pattern"] = statistical_pattern.clip(0, 100)
+    df["Volume & Liquidity"] = volume_liquidity.clip(0, 100)
+    df["Risk & Stability"] = risk_stability.clip(0, 100)
+    df["Quant Score"] = (
+        0.25 * df["Momentum"] +
+        0.20 * df["Mean Reversion"] +
+        0.20 * df["Statistical Pattern"] +
+        0.15 * df["Volume & Liquidity"] +
+        0.20 * df["Risk & Stability"]
+    ).round(1)
     df["Tín hiệu"] = np.select(
-        [df["Nhóm"] == "A - Tiềm năng mạnh",
-         df["Nhóm"] == "B - Đang tăng",
-         df["Nhóm"] == "C - Theo dõi"],
-        ["Tiềm năng mạnh", "Xu hướng tăng", "Theo dõi"],
-        default="Chưa đạt"
+        [df["Quant Score"] >= 70, df["Quant Score"] >= 55],
+        ["Xếp hạng cao", "Theo dõi"],
+        default="Xếp hạng thấp"
     )
-    group_order = {"A - Tiềm năng mạnh": 0, "B - Đang tăng": 1, "C - Theo dõi": 2, "Không đạt": 3}
-    df["_group_order"] = df["Nhóm"].map(group_order)
-    return (df.sort_values(["_group_order", "Quant Score"], ascending=[True, False])
-              .drop(columns="_group_order").reset_index(drop=True))
+    return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
 def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
@@ -324,10 +292,7 @@ def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None
             continue
 
         ranked = score_cross_section(pd.DataFrame(records))
-        eligible = ranked[ranked["Nhóm"].isin(["A - Tiềm năng mạnh", "B - Đang tăng"]) & (ranked["Quant Score"] >= 15)].copy()
-        eligible["_group_order"] = eligible["Nhóm"].map({"A - Tiềm năng mạnh": 0, "B - Đang tăng": 1})
-        selected = (eligible.sort_values(["_group_order", "Quant Score"], ascending=[True, False])
-                    .head(max_positions).drop(columns="_group_order").copy())
+        selected = ranked.head(max_positions).copy()
 
         current_weights = {}
         if not selected.empty:
@@ -531,27 +496,20 @@ rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
-# Top 20 chỉ gồm nhóm A/B; nhóm C chỉ để theo dõi và không đưa vào shortlist.
-eligible = rank[
-    rank["Nhóm"].isin(["A - Tiềm năng mạnh", "B - Đang tăng"]) &
-    (rank["Giá"] > rank["SMA50"]) &
-    (rank["Quant Score"] >= 15)
-].copy()
-eligible["_group_order"] = eligible["Nhóm"].map({"A - Tiềm năng mạnh": 0, "B - Đang tăng": 1})
-eligible = eligible.sort_values(["_group_order", "Quant Score"], ascending=[True, False]).drop(columns="_group_order")
-eligible["Hạng Quant"] = np.arange(1, len(eligible) + 1)
-top20 = eligible.head(20).copy()
+# Top 20 là 20 mã có Quant Score cao nhất trong số cổ phiếu tải được.
+rank = rank.sort_values("Quant Score", ascending=False).reset_index(drop=True)
+rank["Hạng Quant"] = np.arange(1, len(rank) + 1)
+top20 = rank.head(20).copy()
 
 tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
-    st.subheader("Top 20 cổ phiếu tiềm năng")
+    st.subheader("Top 20 cổ phiếu theo Quant Score")
     st.caption(f"Trạng thái thị trường: {market_regime}")
-    group_counts = rank["Nhóm"].value_counts()
-    st.caption(f"Phân nhóm toàn bộ rổ: A {int(group_counts.get('A - Tiềm năng mạnh', 0))} mã • B {int(group_counts.get('B - Đang tăng', 0))} mã • C {int(group_counts.get('C - Theo dõi', 0))} mã.")
-    st.caption(f"Top 20 chỉ lấy nhóm A trước, B sau; yêu cầu giá trên MA50 và Quant Score >= 15. Nhóm C và mã không đạt bị loại khỏi Top 20.")
-    show = top20[["Hạng Quant", "Mã", "Giá", "Nhóm", "Quant Score",
-                  "Lớp 1 - Dẫn đầu", "Lớp 2 - Điểm mua", "Lớp 3 - Rủi ro",
-                  "Đánh giá sức mạnh 60P", "VCP", "GTGD TB 20P"]].copy()
+    st.caption("Xếp hạng toàn bộ mã có dữ liệu theo điểm tổng hợp 5 nhóm nhân tố; không ép điều kiện giá trên MA50 hay nhãn A/B/C.")
+    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score",
+                  "Momentum", "Mean Reversion", "Statistical Pattern",
+                  "Volume & Liquidity", "Risk & Stability",
+                  "Đánh giá Volatility", "GTGD TB 20P"]].copy()
     show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
     show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
     st.dataframe(show, use_container_width=True, hide_index=True)
@@ -559,23 +517,24 @@ with tab1:
                        "vns_quant_top20.csv", "text/csv")
 with tab2:
     st.markdown("""
-    **VNS Quant - mô hình 3 lớp**
+    **VNS Quant - mô hình định lượng đa nhân tố**
 
-    **Lớp 1 - Tìm cổ phiếu dẫn đầu (50%):** sức mạnh tương đối so với VN-Index trong 60 và 120 phiên, kết hợp hiệu suất 60/120 phiên. Cổ phiếu cần có giá trên SMA50, SMA50 trên SMA150 và SMA50 đang đi lên.
+    Mô hình tham khảo tư duy nghiên cứu định lượng: kết hợp nhiều tín hiệu thống kê, xếp hạng tương đối, kiểm định cuốn chiếu và cập nhật giả thuyết theo dữ liệu. Đây không phải công thức nội bộ của Renaissance Technologies.
 
-    **Lớp 2 - Tìm điểm mua (30%):**
-    - Bứt phá: giá vượt đỉnh 20 phiên trước và khối lượng phiên hiện tại ít nhất 1,5 lần bình quân 20 phiên.
-    - Tích lũy: giá cách đỉnh 60 phiên không quá 10%, VCP từ 50 điểm và khối lượng 10 phiên gần nhất co lại so với 10 phiên trước.
-    - Nếu chưa có hai trạng thái trên, chưa xem là điểm mua rõ.
+    **1. Momentum (25%):** sức mạnh tương đối so với VN-Index 60/120 phiên và lợi suất điều chỉnh theo biến động.
 
-    **Lớp 3 - Kiểm soát rủi ro (20%):** đánh giá biến động tương đối và độ xa của giá so với SMA50. Rủi ro cao không tự động có nghĩa cổ phiếu xấu, nhưng không được xếp nhóm A/B.
+    **2. Mean Reversion (20%):** mức giảm ngắn hạn so với biến động 20/60 phiên, dùng để tìm khả năng hồi quy về trung bình. Điểm cao không đồng nghĩa chắc chắn sẽ hồi phục.
 
-    **Phân nhóm:** A - Tiềm năng mạnh = cổ phiếu dẫn đầu + breakout có xác nhận hoặc tích lũy đạt chuẩn + rủi ro chấp nhận được. B - Đang tăng = xu hướng MA50/MA150 tốt, RS 60 hoặc 120 phiên dương, Điểm dẫn đầu >= 50 và rủi ro chấp nhận được, nhưng chưa có setup mua rõ. C - Theo dõi = có ít nhất một dấu hiệu tích cực nhưng chưa đủ A/B. Mã không có dấu hiệu tích cực được gắn "Không đạt". Top 20 chỉ lấy A/B. Quant Score là điểm xếp hạng, không phải xác suất tăng giá.
+    **3. Statistical Pattern (20%):** điểm co hẹp VCP 60 phiên, độ ổn định tín hiệu và xu hướng co hẹp khối lượng.
 
-    **Market Regime:** trạng thái VN-Index dựa trên vị trí so với SMA50/SMA200 và thứ tự hai đường trung bình; hiển thị để tham khảo bối cảnh thị trường.
+    **4. Volume & Liquidity (15%):** giá trị giao dịch bình quân 20 phiên và trạng thái khối lượng ở mức vừa phải. Thanh khoản thấp sẽ làm giảm điểm.
 
-    **Lưu ý kiểm định:** backtest chỉ chọn nhóm A/B tại từng thời điểm tái cân bằng. Cần kiểm định riêng hiệu quả nhóm A, nhóm B và toàn mô hình; rổ mã cố định có survivorship bias, chưa có dữ liệu point-in-time và chưa mô phỏng đầy đủ thuế, phí, trượt giá.
-    """)
+    **5. Risk & Stability (20%):** biến động 20/60 phiên và drawdown lớn nhất trong 60 phiên. Biến động thấp hơn và drawdown nông hơn được chấm điểm cao hơn.
+
+    **Quant Score = 25% Momentum + 20% Mean Reversion + 20% Statistical Pattern + 15% Volume & Liquidity + 20% Risk & Stability.** Điểm các nhân tố là thứ hạng tương đối trong số mã có dữ liệu, không phải xác suất sinh lời. Top 20 chỉ đơn thuần là 20 mã điểm cao nhất.
+
+    **Kiểm định:** mô hình cần được đánh giá ngoài mẫu, có tính phí, trượt giá, giới hạn thanh khoản và tránh nhìn trước dữ liệu. Rổ mã cố định hiện tại có survivorship bias; kết quả backtest chưa đủ để kết luận mô hình có lợi thế thực sự.
+    """))
     st.write(f"Mã tải thành công: {len(price_map)}/{len(UNIVERSE)}")
     if failed:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
@@ -586,8 +545,8 @@ st.caption("VNS Quant 4.0 • Bản thử nghiệm nghiên cứu • Không tự
 with tab3:
     st.subheader("Kiểm định cuốn chiếu 20 phiên")
     st.caption(
-        "Mỗi lần tái cân bằng, mô hình chỉ dùng dữ liệu có sẵn đến ngày đó để chọn tối đa "
-        "số mã đã thiết lập; sau đó đo lợi suất 20 phiên tiếp theo. Các giai đoạn không chồng lấn."
+        "Mỗi lần tái cân bằng, mô hình tính lại 5 nhóm nhân tố bằng dữ liệu có sẵn đến ngày đó, "
+        "chọn các mã Quant Score cao nhất rồi đo lợi suất 20 phiên tiếp theo. Các giai đoạn không chồng lấn."
     )
     cost_bps = st.number_input(
         "Chi phí giao dịch giả định mỗi chiều (điểm cơ bản)",
