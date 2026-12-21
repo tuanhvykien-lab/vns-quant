@@ -332,8 +332,7 @@ if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_market_index():
-    # Yahoo Finance's VN-Index symbol is ^VNINDEX.VN. Handle both possible
-    # MultiIndex column layouts returned by different yfinance versions.
+    # Try Yahoo first, then VNDirect's public daily chart endpoint as fallback.
     for ticker in ["^VNINDEX.VN", "^VNINDEX", "VNINDEX.VN"]:
         try:
             raw = yf.download(
@@ -362,10 +361,42 @@ def load_market_index():
             out = out.dropna()
             out = out[~out.index.duplicated(keep="last")].sort_index()
             if len(out) >= 100:
+                out.attrs["source"] = "Yahoo Finance"
                 return out
         except Exception:
             continue
+
+    # Fallback: VNDirect DChart provides daily VNINDEX bars without a brokerage login.
+    try:
+        import requests
+        end_ts = int(time.time())
+        start_ts = end_ts - 800 * 24 * 60 * 60
+        response = requests.get(
+            "https://dchart-api.vndirect.com.vn/dchart/history",
+            params={"resolution": "D", "symbol": "VNINDEX", "from": start_ts, "to": end_ts},
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Referer": "https://dchart.vndirect.com.vn/"
+            },
+            timeout=20
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, dict) and payload.get("s") == "ok":
+            timestamps = payload.get("t", [])
+            closes = payload.get("c", [])
+            if len(timestamps) == len(closes) and len(closes) >= 100:
+                idx = pd.to_datetime(timestamps, unit="s", utc=True).tz_convert("Asia/Ho_Chi_Minh").tz_localize(None).normalize()
+                out = pd.DataFrame({"Close": pd.to_numeric(closes, errors="coerce")}, index=idx)
+                out = out.dropna()
+                out = out[~out.index.duplicated(keep="last")].sort_index()
+                if len(out) >= 100:
+                    out.attrs["source"] = "VNDirect"
+                    return out
+    except Exception:
+        pass
     return pd.DataFrame()
+
 
 with st.spinner("Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút."):
 
