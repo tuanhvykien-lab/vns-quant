@@ -425,7 +425,8 @@ rs60_available = int(rank["Relative Strength 60P"].notna().sum())
 if market_frame is None or market_frame.empty or rs_available == 0:
     st.warning("Chưa tải được dữ liệu lịch sử VN-Index từ Yahoo Finance; RS 20P/60P tạm thời không thể tính. Kiểm tra trạng thái nguồn dữ liệu.")
 else:
-    st.success(f"VN-Index đã tải {len(market_frame)} phiên • RS 20P: {rs_available}/{len(rank)} mã • RS 60P: {rs60_available}/{len(rank)} mã")
+    index_source = market_frame.attrs.get("source", "Nguồn dự phòng")
+    st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 20P: {rs_available}/{len(rank)} mã • RS 60P: {rs60_available}/{len(rank)} mã")
 st.caption(f"Trạng thái VN-Index: {market_regime}")
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 rank, candidates = apply_two_stage_selection(rank)
