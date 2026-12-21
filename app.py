@@ -463,8 +463,10 @@ with tab1:
     st.subheader("Top 20 theo Quant Score")
     st.caption(f"Trạng thái thị trường: {market_regime}")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
-    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu", "VCP", "Return 20P", "Return 60P",
-                  "Đánh giá sức mạnh 20P", "Đánh giá sức mạnh 60P", "Đánh giá Volatility", "GTGD TB 20P", "Trên SMA50"]].copy()
+    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score",
+                  "Đánh giá sức mạnh 20P", "Đánh giá sức mạnh 60P",
+                  "Tín hiệu", "VCP", "Đánh giá Volatility",
+                  "Return 20P", "Return 60P", "GTGD TB 20P", "Trên SMA50"]].copy()
     for col in ["Return 20P", "Return 60P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
     show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
