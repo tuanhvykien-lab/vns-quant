@@ -728,10 +728,11 @@ with tab2:
     st.markdown("""
     **PSCA — phương pháp duy nhất dùng để phân loại cổ phiếu**
 
-    - **Price (Giá):** Tốt khi giá nằm trên cả MA20 và MA50; Trung bình khi chỉ nằm trên MA50; Yếu khi nằm dưới MA50.
-    - **Structure (Cấu trúc):** Tốt khi MA50 nằm trên MA100 và MA50 đang dốc lên so với 20 phiên trước; Trung bình khi MA50 đang dốc lên; Yếu trong các trường hợp còn lại. Đây là proxy xu hướng, chưa phải nhận diện swing HH/HL hoàn chỉnh.
-    - **Context (Bối cảnh):** Thuận lợi khi VN-Index ở trạng thái tích cực và RS 60 phiên của cổ phiếu dương; Trung tính khi VN-Index trung tính và RS 60 phiên dương; các trường hợp khác là Bất lợi.
-    - **Action (Hành động):** Breakout xác nhận khi giá vượt đỉnh 20 phiên trước, khối lượng hiện tại ít nhất 1,5 lần bình quân 20 phiên trước đó, Structure tốt và Context thuận lợi. Chờ điểm mua khi Price và Structure tốt, Context thuận lợi/trung tính. Theo dõi khi giá trên MA50 và RS60 dương. Còn lại là Đứng ngoài.
+    - **Thời gian nghiên cứu:** tập trung 3–6 tháng gần nhất, tương đương khoảng 60–120 phiên giao dịch; vẫn tải lịch sử dài hơn để tính các đường trung bình cần thiết.
+    - **Price (Giá):** Tốt khi giá nằm trên cả MA50 và MA100; Trung bình khi giá trên MA100; Yếu khi giá không vượt MA100.
+    - **Structure (Cấu trúc):** Tốt khi MA50 nằm trên MA100 và MA50 cao hơn mức 60 phiên trước; Trung bình khi MA50 tăng trong 60 phiên nhưng chưa vượt MA100; Yếu trong các trường hợp còn lại. Đây là proxy xu hướng, chưa phải nhận diện swing HH/HL hoàn chỉnh.
+    - **Context (Bối cảnh):** dựa trên xu hướng VN-Index theo MA100/MA200 và độ dốc MA100 trong khoảng 60 phiên, kết hợp RS 120 phiên của cổ phiếu; RS 120 phiên dương mới được xem là tích cực.
+    - **Action (Hành động):** Breakout xác nhận khi giá vượt đỉnh 60 phiên trước, khối lượng hiện tại ít nhất 1,5 lần bình quân 20 phiên trước đó, Structure tốt và Context thuận lợi. Chờ điểm mua khi Price và Structure tốt, Context thuận lợi/trung tính. Theo dõi khi giá trên MA100 và RS120 dương. Còn lại là Đứng ngoài.
 
     **Thứ tự ưu tiên:** Breakout xác nhận → Chờ điểm mua → Theo dõi → Đứng ngoài. PSCA là hệ thống sàng lọc và hỗ trợ quyết định, không phải lệnh mua/bán tự động.
 
