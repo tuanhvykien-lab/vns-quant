@@ -290,7 +290,7 @@ rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
-top20 = rank.sort_values("Quant Score", ascending=False).head(20).copy()
+top20 = rank[rank["Trên SMA50"]].sort_values("Quant Score", ascending=False).head(20).copy()
 eligible = candidates.head(max_positions).copy()
 if not eligible.empty:
     inv_vol = 1 / eligible["Volatility 20P"].replace(0, np.nan)
