@@ -409,6 +409,11 @@ if not records:
     st.stop()
 
 rank = score_cross_section(pd.DataFrame(records))
+vol_rank = rank["Volatility 20P"].rank(pct=True, method="average")
+rank["Đánh giá Volatility"] = np.select(
+    [vol_rank <= 0.25, vol_rank <= 0.50, vol_rank <= 0.75, vol_rank > 0.75],
+    ["Thấp", "Trung bình", "Cao", "Rất cao"], default="—"
+)
 if market_frame is not None and not market_frame.empty:
     market_close = market_frame["Close"].dropna()
     market_last = market_close.iloc[-1]
@@ -452,8 +457,8 @@ with tab1:
     st.caption(f"Trạng thái thị trường: {market_regime}")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
     show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu", "VCP", "Return 20P", "Return 60P",
-                  "Relative Strength 20P", "Relative Strength 60P", "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
-    for col in ["Return 20P", "Return 60P", "Relative Strength 20P", "Relative Strength 60P", "Volatility 20P"]:
+                  "Relative Strength 20P", "Relative Strength 60P", "Đánh giá Volatility", "GTGD TB 20P", "Trên SMA50"]].copy()
+    for col in ["Return 20P", "Return 60P", "Relative Strength 20P", "Relative Strength 60P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
     show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
     show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
@@ -464,7 +469,7 @@ with tab1:
     else:
         st.dataframe(
             candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "VCP", "Điểm hiệu quả rủi ro",
-                        "Tín hiệu", "Return 20P", "Return 60P", "Volatility 20P", "Trên SMA50"]],
+                        "Tín hiệu", "Return 20P", "Return 60P", "Đánh giá Volatility", "Trên SMA50"]],
             use_container_width=True, hide_index=True
         )
         st.download_button("Tải danh sách đạt bộ lọc CSV",
