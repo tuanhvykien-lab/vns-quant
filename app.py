@@ -1,161 +1,211 @@
 import time
-from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import streamlit as st
 import yfinance as yf
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title='VNS Quant', page_icon='📈', layout='wide')
+st.set_page_config(page_title="VNS Quant 3.0", page_icon="📈", layout="wide")
 
-UNIVERSE = '''AAA ACB ANV ASM BCM BID BMP BSR BVH BWE CII CMG CNG CTD CTG CTR DBC DCM DGC DGW DIG DPM DPR DRI DXG EIB EVF FPT FRT GAS GEX GMD HAG HCM HDB HDG HPG HSG HT1 HVN IDC IJC KBC KDH KSB LCG LPB MBB MSN MWG NKG NLG NT2 NVL OCB PAN PC1 PDR PET PHR PLX PNJ POW PPC PVD PVT REE SAB SBT SHB SSB SSI STB SZC TCB TCH TCL TLG TPB TRA VCB VCG VCI VGC VHC VHM VIB VIC VIX VJC VND VNM VPB VPI VRE VTP ACV BAF BFC BIC BMC BTT CEO CSV D2D DCL DHT DMC DPG DXS ELC FCN FIT GIL HAH HAX HDC HHS HNG HQC HUT ITA KDC KHG LIX LSS MSH NAF NCT NTL OIL PGC PGV QCG SCS SJF SJS SMC SRA TDC TNG TTA TV2 VAF VOS VTO'''.split()
-UNIVERSE = list(dict.fromkeys(UNIVERSE))[:150]
+# Rổ VN30 HOSE tham chiếu danh sách công bố/ghi nhận gần nhất 16-18/12/2026.
+# Cần rà soát lại tại mỗi kỳ cơ cấu chỉ số.
+UNIVERSE = [
+    "VIC", "VHM", "VCB", "CTG", "BID", "MBB", "GAS", "HPG", "VPL", "VPB",
+    "MCH", "TCB", "STB", "ACB", "GVR", "BSR", "VNM", "MWG", "LPB", "VJC",
+    "HDB", "MSN", "FPT", "TCX", "SAB", "SHB", "SSI", "SSB", "VRE", "VIB"
+]
 
-st.title('📈 VNS Quant – Vietnam Stock Screener')
-st.caption('Hybrid quant model • 20–60 phiên • 150 mã theo dõi • vốn mô phỏng 500.000.000 VND')
+st.title("📈 VNS Quant 3.0")
+st.caption("Statistical Quant prototype • 30 mã HOSE vốn hóa lớn • Top 20 • kỳ vọng nắm giữ 20–60 phiên")
 
 with st.sidebar:
-    st.header('Thiết lập')
-    capital = st.number_input('Vốn mô phỏng (VND)', min_value=10_000_000, value=500_000_000, step=10_000_000)
-    max_positions = st.slider('Số mã tối đa', 5, 15, 10)
-    refresh_auto = st.toggle('Tự tải lại trang mỗi 30 phút', value=True)
-    st.caption('Tự tải lại chỉ hoạt động khi trình duyệt đang mở. Dữ liệu Yahoo Finance có thể trễ, thiếu hoặc bị giới hạn.')
+    st.header("Thiết lập danh mục")
+    capital = st.number_input("Vốn mô phỏng (VND)", min_value=10_000_000, value=500_000_000, step=10_000_000)
+    max_positions = st.slider("Số mã tối đa trong danh mục", 1, 10, 10)
+    auto_refresh = st.toggle("Tự tải lại khi đang mở trang (30 phút)", value=True)
+    st.caption("Tải lại chỉ chạy khi phiên trình duyệt còn hoạt động. Dữ liệu Yahoo Finance có thể trễ/thiếu.")
 
-if refresh_auto:
-    st_autorefresh(interval=30 * 60 * 1000, key='vns_auto_refresh')
+if auto_refresh:
+    st_autorefresh(interval=30 * 60 * 1000, key="vns_quant_refresh")
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def load_prices(symbols, period='1y'):
-    frames = {}
-    errors = []
-    # Chia lô để giảm nguy cơ bị giới hạn truy cập.
-    for start in range(0, len(symbols), 25):
-        batch = symbols[start:start+25]
-        yf_symbols = [f'{s}.VN' for s in batch]
+def load_prices(symbols):
+    frames, failed = {}, []
+    for start in range(0, len(symbols), 10):
+        batch = symbols[start:start + 10]
+        tickers = [f"{s}.VN" for s in batch]
         try:
-            raw = yf.download(yf_symbols, period=period, interval='1d', auto_adjust=False,
-                              group_by='ticker', threads=False, progress=False, timeout=25)
+            raw = yf.download(
+                tickers, period="2y", interval="1d", auto_adjust=True,
+                group_by="ticker", threads=False, progress=False, timeout=30
+            )
             if raw is None or raw.empty:
-                errors.extend(batch)
+                failed.extend(batch)
                 continue
-            for sym in batch:
-                key = f'{sym}.VN'
+            for symbol in batch:
                 try:
+                    ticker = f"{symbol}.VN"
                     if isinstance(raw.columns, pd.MultiIndex):
-                        if key not in raw.columns.get_level_values(0):
-                            errors.append(sym); continue
-                        df = raw[key].copy()
+                        if ticker not in raw.columns.get_level_values(0):
+                            failed.append(symbol)
+                            continue
+                        frame = raw[ticker].copy()
                     else:
-                        df = raw.copy()
-                    needed = ['Close', 'High', 'Low', 'Volume']
-                    if not all(c in df.columns for c in needed):
-                        errors.append(sym); continue
-                    df = df[needed].dropna(subset=['Close'])
-                    df = df[df['Volume'].fillna(0) > 0]
-                    if len(df) >= 60:
-                        frames[sym] = df
+                        frame = raw.copy()
+                    cols = ["Close", "High", "Low", "Volume"]
+                    if not all(c in frame.columns for c in cols):
+                        failed.append(symbol)
+                        continue
+                    frame = frame[cols].dropna(subset=["Close"])
+                    frame = frame[frame["Volume"].fillna(0) > 0]
+                    if len(frame) >= 100:
+                        frames[symbol] = frame
                     else:
-                        errors.append(sym)
+                        failed.append(symbol)
                 except Exception:
-                    errors.append(sym)
+                    failed.append(symbol)
         except Exception:
-            errors.extend(batch)
-        time.sleep(0.25)
-    return frames, sorted(set(errors))
+            failed.extend(batch)
+        time.sleep(0.3)
+    return frames, sorted(set(failed))
 
-def rsi(series, period=14):
-    delta = series.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1/period, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1/period, adjust=False).mean()
-    rs = gain / loss.replace(0, np.nan)
-    return 100 - (100 / (1 + rs))
+def safe_zscore(series):
+    s = pd.to_numeric(series, errors="coerce")
+    med = s.median()
+    mad = (s - med).abs().median()
+    if not np.isfinite(mad) or mad == 0:
+        return pd.Series(0.0, index=s.index)
+    z = (s - med) / (1.4826 * mad)
+    return z.clip(-2.5, 2.5) / 2.5
 
-def score_stock(sym, df):
-    c = df['Close'].astype(float)
-    v = df['Volume'].astype(float)
-    last = c.iloc[-1]
-    if len(c) < 60 or not np.isfinite(last) or last <= 0:
+def make_features(symbol, frame):
+    c = frame["Close"].astype(float)
+    v = frame["Volume"].astype(float)
+    if len(c) < 100 or c.iloc[-1] <= 0:
         return None
+    ret5 = c.pct_change(5).iloc[-1]
     ret20 = c.pct_change(20).iloc[-1]
     ret60 = c.pct_change(60).iloc[-1]
-    sma20, sma50 = c.rolling(20).mean().iloc[-1], c.rolling(50).mean().iloc[-1]
-    vol_ratio = v.iloc[-5:].mean() / max(v.iloc[-20:].mean(), 1)
-    r = rsi(c).iloc[-1]
-    vol = c.pct_change().rolling(20).std().iloc[-1] * np.sqrt(252)
-    # Điểm tổng hợp 0-100: xu hướng + động lượng + thanh khoản + tránh quá mua.
-    trend = 50 + 25 * np.tanh(((last / sma50) - 1) * 4) if sma50 else 50
-    momentum = 50 + 25 * np.tanh((0.55 * ret20 + 0.45 * ret60) * 3)
-    volume = 50 + 15 * np.tanh((vol_ratio - 1) * 1.5)
-    meanrev = 100 - min(abs(float(r) - 58) * 1.15, 65) if np.isfinite(r) else 50
-    risk = 100 - min(float(vol) * 65, 60) if np.isfinite(vol) else 50
-    score = 0.30*trend + 0.30*momentum + 0.15*volume + 0.15*meanrev + 0.10*risk
-    return {'Mã': sym, 'Giá gần nhất': last, '20 phiên': ret20, '60 phiên': ret60,
-            'RSI14': r, 'Vol/Vol20': vol_ratio, 'Biến động năm': vol,
-            'Điểm VNS': score, 'Trên SMA50': bool(last > sma50), 'Ngày dữ liệu': df.index[-1]}
+    sma20 = c.rolling(20).mean().iloc[-1]
+    sma50 = c.rolling(50).mean().iloc[-1]
+    sma100 = c.rolling(100).mean().iloc[-1]
+    vol20 = c.pct_change().rolling(20).std().iloc[-1] * np.sqrt(252)
+    vol60 = c.pct_change().rolling(60).std().iloc[-1] * np.sqrt(252)
+    avg_value20 = (c * v).rolling(20).mean().iloc[-1]
+    avg_value60 = (c * v).rolling(60).mean().iloc[-1]
+    volume_ratio = v.tail(5).mean() / max(v.tail(20).mean(), 1)
+    return {
+        "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
+        "Return 5P": ret5, "Return 20P": ret20, "Return 60P": ret60,
+        "SMA20": sma20, "SMA50": sma50, "SMA100": sma100,
+        "Volatility 20P": vol20, "Volatility 60P": vol60,
+        "GTGD TB 20P": avg_value20, "GTGD TB 60P": avg_value60,
+        "Volume ratio": volume_ratio,
+        "Trên SMA50": bool(c.iloc[-1] > sma50),
+        "Trên SMA100": bool(c.iloc[-1] > sma100),
+    }
 
-st.info('Nguồn dữ liệu ban đầu: Yahoo Finance (mã dạng FPT.VN). Đây là nguồn công khai không yêu cầu tài khoản chứng khoán; độ phủ và độ trễ không được bảo đảm. Chưa dùng cho đặt lệnh thật.')
-col1, col2, col3 = st.columns(3)
-col1.metric('Vốn mô phỏng', f'{capital:,.0f} đ')
-col2.metric('Vũ trụ theo dõi', f'{len(UNIVERSE)} mã')
-col3.metric('Thời gian nắm giữ mục tiêu', '20–60 phiên')
+def score_cross_section(data):
+    df = data.copy()
+    # Factor signals: momentum, trend, short-term reversal, liquidity and risk.
+    df["F_momentum"] = 0.55 * safe_zscore(df["Return 20P"]) + 0.45 * safe_zscore(df["Return 60P"])
+    df["F_trend"] = 0.55 * safe_zscore(df["Giá"] / df["SMA50"] - 1) + 0.45 * safe_zscore(df["Giá"] / df["SMA100"] - 1)
+    df["F_reversal"] = -safe_zscore(df["Return 5P"])
+    df["F_liquidity"] = 0.7 * safe_zscore(np.log1p(df["GTGD TB 20P"])) + 0.3 * safe_zscore(df["Volume ratio"])
+    df["F_risk"] = -0.6 * safe_zscore(df["Volatility 20P"]) - 0.4 * safe_zscore(df["Volatility 60P"])
+    composite = (
+        0.30 * df["F_momentum"] + 0.25 * df["F_trend"] +
+        0.10 * df["F_reversal"] + 0.15 * df["F_liquidity"] +
+        0.20 * df["F_risk"]
+    )
+    # Cross-sectional relative score, displayed on a -100..+100 scale.
+    df["Quant Score"] = (composite * 50).clip(-100, 100).round(1)
+    df["Tín hiệu"] = np.select(
+        [df["Quant Score"] >= 60, df["Quant Score"] >= 20,
+         df["Quant Score"] <= -60, df["Quant Score"] <= -20],
+        ["Tích cực mạnh", "Tích cực", "Tiêu cực mạnh", "Tiêu cực"],
+        default="Trung tính"
+    )
+    return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
-if st.button('🔄 Cập nhật dữ liệu ngay', type='primary'):
+st.info(
+    "Nguồn giá: Yahoo Finance (mã .VN), không cần tài khoản chứng khoán. "
+    "Điểm hiện tại là điểm nhân tố thống kê tương đối trong rổ, KHÔNG phải xác suất sinh lời. "
+    "Phiên bản này chưa tích hợp mô hình ML đã kiểm định hoặc backtest walk-forward."
+)
+
+m1, m2, m3 = st.columns(3)
+m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
+m2.metric("Rổ đầu vào", "30 mã HOSE")
+m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
+
+if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
     load_prices.clear()
 
-with st.spinner('Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút.'):
-    prices, failed = load_prices(tuple(UNIVERSE))
+with st.spinner("Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút."):
+    price_map, failed = load_prices(tuple(UNIVERSE))
 
-rows = []
-for sym, df in prices.items():
-    item = score_stock(sym, df)
-    if item:
-        rows.append(item)
-rank = pd.DataFrame(rows)
-
-if rank.empty:
-    st.error('Hiện chưa tải được dữ liệu. Yahoo Finance có thể đang giới hạn truy cập hoặc không có dữ liệu cho các mã này. Hãy thử lại sau.')
+records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame)) is not None]
+if not records:
+    st.error("Chưa tải được dữ liệu. Nguồn Yahoo Finance có thể giới hạn truy cập hoặc thiếu dữ liệu cho các mã.")
     st.stop()
 
-rank = rank.sort_values('Điểm VNS', ascending=False).reset_index(drop=True)
-rank.insert(0, 'Hạng', np.arange(1, len(rank)+1))
-last_date = pd.to_datetime(rank['Ngày dữ liệu']).max()
-st.caption(f'Cập nhật dữ liệu gần nhất trong tập mã: {last_date:%d/%m/%Y} • Tải được {len(prices)}/{len(UNIVERSE)} mã • Cache 30 phút')
+rank = score_cross_section(pd.DataFrame(records))
+rank.insert(0, "Hạng", np.arange(1, len(rank) + 1))
+latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
+st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/30 mã • Cache 30 phút")
 
-buy_candidates = rank[(rank['Điểm VNS'] >= 60) & (rank['Trên SMA50'])].head(max_positions).copy()
-per_stock = capital / max_positions
-buy_candidates['Vốn phân bổ (ước tính)'] = per_stock
-buy_candidates['Số cổ phiếu (ước tính)'] = (per_stock / buy_candidates['Giá gần nhất']).fillna(0).astype(int)
+top20 = rank.head(20).copy()
+eligible = top20[(top20["Quant Score"] > 0) & top20["Trên SMA50"]].head(max_positions).copy()
+if not eligible.empty:
+    inv_vol = 1 / eligible["Volatility 20P"].replace(0, np.nan)
+    weights = (inv_vol / inv_vol.sum()).fillna(1 / len(eligible))
+    eligible["Tỷ trọng mô phỏng"] = weights
+    eligible["Vốn phân bổ"] = weights * capital
+    eligible["Số cổ phiếu ước tính"] = (eligible["Vốn phân bổ"] / eligible["Giá"]).fillna(0).astype(int)
 
-p1, p2 = st.tabs(['🏆 Xếp hạng 150 mã', '💼 Danh mục mô phỏng'])
-with p1:
-    st.subheader('Bảng xếp hạng tín hiệu')
-    view = rank.copy()
-    for col in ['20 phiên', '60 phiên', 'Biến động năm']:
-        view[col] = view[col].map(lambda x: f'{x:.1%}' if pd.notna(x) else '—')
-    view['Giá gần nhất'] = view['Giá gần nhất'].map(lambda x: f'{x:,.0f}')
-    view['Điểm VNS'] = view['Điểm VNS'].map(lambda x: f'{x:.1f}')
-    view['RSI14'] = view['RSI14'].map(lambda x: f'{x:.1f}' if pd.notna(x) else '—')
-    view['Vol/Vol20'] = view['Vol/Vol20'].map(lambda x: f'{x:.2f}x' if pd.notna(x) else '—')
-    st.dataframe(view.drop(columns=['Ngày dữ liệu']), use_container_width=True, hide_index=True)
-    st.download_button('Tải bảng xếp hạng CSV', rank.to_csv(index=False).encode('utf-8-sig'), 'vns_quant_ranking.csv', 'text/csv')
-with p2:
-    st.subheader('Danh mục mô phỏng theo điểm số')
-    st.caption(f'Chỉ chọn mã có điểm từ 60 và giá trên SMA50. Phân bổ đều tối đa {max_positions} vị thế; không phải khuyến nghị mua.')
-    if buy_candidates.empty:
-        st.warning('Chưa có mã nào đạt điều kiện sàng lọc hiện tại.')
+tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp & kiểm định"])
+with tab1:
+    st.subheader("20 cổ phiếu có Quant Score cao nhất")
+    show = top20[["Hạng", "Mã", "Giá", "Quant Score", "Tín hiệu", "Return 20P", "Return 60P",
+                  "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
+    for col in ["Return 20P", "Return 60P", "Volatility 20P"]:
+        show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+    show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
+    show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
+    st.dataframe(show, use_container_width=True, hide_index=True)
+    st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
+                       "vns_quant_top20.csv", "text/csv")
+with tab2:
+    st.subheader("Danh mục mô phỏng tối đa 10 mã")
+    st.caption("Chọn trong Top 20, điểm dương và giá trên SMA50; phân bổ theo nghịch đảo biến động 20 phiên.")
+    if eligible.empty:
+        st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
-        display = buy_candidates[['Mã','Giá gần nhất','Điểm VNS','20 phiên','60 phiên','RSI14','Vốn phân bổ (ước tính)','Số cổ phiếu (ước tính)']].copy()
-        st.dataframe(display, use_container_width=True, hide_index=True)
-        st.metric('Tổng vốn dự kiến phân bổ', f'{buy_candidates["Vốn phân bổ (ước tính)"].sum():,.0f} đ')
-    st.caption('Mô phỏng chưa tính phí, thuế, trượt giá, lô giao dịch, room, thanh khoản thực tế và giới hạn biên độ.')
+        view = eligible[["Mã", "Giá", "Quant Score", "Tỷ trọng mô phỏng", "Vốn phân bổ", "Số cổ phiếu ước tính"]].copy()
+        view["Tỷ trọng mô phỏng"] = view["Tỷ trọng mô phỏng"].map(lambda x: f"{x:.1%}")
+        view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}")
+        view["Vốn phân bổ"] = view["Vốn phân bổ"].map(lambda x: f"{x:,.0f}")
+        st.dataframe(view, use_container_width=True, hide_index=True)
+        st.metric("Tổng vốn phân bổ", f"{eligible['Vốn phân bổ'].sum():,.0f} đ")
+        st.metric("Tiền mặt còn lại", f"{capital - eligible['Vốn phân bổ'].sum():,.0f} đ")
+    st.caption("Chưa tính phí, thuế, trượt giá, lô giao dịch, biên độ, room và giới hạn thanh khoản khi khớp lệnh.")
+with tab3:
+    st.markdown("""
+    **Các nhóm nhân tố đang dùng**
+    - Momentum: lợi suất 20 và 60 phiên.
+    - Trend: vị trí giá so với SMA50 và SMA100.
+    - Short-term reversal: biến động 5 phiên.
+    - Liquidity: giá trị giao dịch bình quân 20 phiên và tỷ lệ khối lượng gần đây.
+    - Risk: biến động 20 và 60 phiên.
 
-with st.expander('Thông tin dữ liệu và giới hạn mô hình'):
-    st.write(f'- Mã tải thành công: {len(prices)} / {len(UNIVERSE)}')
-    st.write(f'- Mã chưa tải được: {len(failed)}')
+    **Trọng số thử nghiệm:** Momentum 30%, Trend 25%, Reversal 10%, Liquidity 15%, Risk 20%.
+    Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
+
+    **Lộ trình nghiên cứu trước khi gọi là mô hình quant hoàn chỉnh:** lưu dữ liệu point-in-time, kiểm định walk-forward, tính phí/thuế/trượt giá, kiểm tra survivorship/look-ahead bias, sau đó mới thử ML và chỉ giữ mô hình nếu cải thiện kết quả ngoài mẫu.
+    """)
+    st.write(f"Mã tải thành công: {len(price_map)}/30")
     if failed:
-        st.write(', '.join(failed))
-    st.write('- Điểm số là bộ lọc kỹ thuật thử nghiệm, không phải xác suất sinh lời.')
-    st.write('- Dữ liệu Yahoo Finance có thể trễ, thiếu, bị điều chỉnh hoặc giới hạn truy cập; cần đối chiếu nguồn chính thức trước khi sử dụng.')
-    st.write('- Ứng dụng chỉ cập nhật khi được mở/được tải lại; Community Cloud có thể ngủ khi không hoạt động.')
+        st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
 
-st.caption('VNS Quant Web • Bản thử nghiệm 0.1 • Không tự động đặt lệnh')
+st.caption("VNS Quant 3.0 • Bản thử nghiệm nghiên cứu • Không tự động đặt lệnh")
