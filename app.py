@@ -134,7 +134,7 @@ def score_cross_section(data):
     return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
 
-def apply_two_stage_selection(data, min_quant_score=30):
+def apply_two_stage_selection(data, min_quant_score=20):
     """Candidate filter for a broader large/mid-cap universe."""
     df = data.copy()
     vol = pd.to_numeric(df["Volatility 20P"], errors="coerce")
