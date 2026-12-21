@@ -466,9 +466,7 @@ with tab1:
     show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score",
                   "Đánh giá sức mạnh 20P", "Đánh giá sức mạnh 60P",
                   "Tín hiệu", "VCP", "Đánh giá Volatility",
-                  "Return 20P", "Return 60P", "GTGD TB 20P", "Trên SMA50"]].copy()
-    for col in ["Return 20P", "Return 60P"]:
-        show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+                  "GTGD TB 20P", "Trên SMA50"]].copy()
     show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
     show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
     st.dataframe(show, use_container_width=True, hide_index=True)
