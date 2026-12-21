@@ -390,9 +390,9 @@ with tab1:
     st.caption(f"Trạng thái thị trường: {market_regime}")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
     show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "VCP", "Tín hiệu", "Return 20P", "Return 60P",
-                  "Relative Strength 20P", "Abnormal Volume", "Signal Stability",
+                  "Relative Strength 20P", "Relative Strength 60P", "Abnormal Volume", "Signal Stability",
                   "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
-    for col in ["Return 20P", "Return 60P", "Relative Strength 20P", "Volatility 20P"]:
+    for col in ["Return 20P", "Return 60P", "Relative Strength 20P", "Relative Strength 60P", "Volatility 20P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
     show["Abnormal Volume"] = show["Abnormal Volume"].map(lambda x: f"{x:.2f}x" if pd.notna(x) else "—")
     show["Signal Stability"] = show["Signal Stability"].map(lambda x: f"{x:.0f}/100" if pd.notna(x) else "—")
