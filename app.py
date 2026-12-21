@@ -12,28 +12,54 @@ import requests
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    symbols=set()
-    errors=[]
-    for exchange in ["HOSE","HNX","UPCOM"]:
-        url=f"https://kbbuddywts.kbsec.com.vn/iis-server/investment/index/{exchange}/stocks"
+    """Read KBS exchange lists and tolerate common nested API response shapes."""
+    symbols_by_exchange = {}
+    errors = []
+
+    def extract_symbols(node):
+        found = set()
+        if isinstance(node, dict):
+            for key in ("sb", "symbol", "code", "ticker", "stockCode", "StockSymbol"):
+                value = node.get(key)
+                if isinstance(value, str):
+                    code = value.strip().upper()
+                    if len(code) == 3 and code.isalpha():
+                        found.add(code)
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    found.update(extract_symbols(value))
+        elif isinstance(node, list):
+            for item in node:
+                found.update(extract_symbols(item))
+        elif isinstance(node, str):
+            code = node.strip().upper()
+            if len(code) == 3 and code.isalpha():
+                found.add(code)
+        return found
+
+    for exchange in ("HOSE", "HNX", "UPCOM"):
+        url = f"https://kbbuddywts.kbsec.com.vn/iis-server/investment/index/{exchange}/stocks"
         try:
-            response=requests.get(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"},timeout=15)
+            response = requests.get(
+                url,
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+                timeout=20,
+            )
             response.raise_for_status()
-            payload=response.json()
-            found=payload if isinstance(payload,list) else payload.get("stocks",payload.get("data",payload.get("symbols",[]))) if isinstance(payload,dict) else []
-            for item in found:
-                code=(item.get("sb") or item.get("symbol") or item.get("code")) if isinstance(item,dict) else item
-                if isinstance(code,str):
-                    code=code.strip().upper()
-                    if len(code)==3 and code.isalpha():
-                        symbols.add(code)
-            if not found:
+            exchange_symbols = extract_symbols(response.json())
+            if exchange_symbols:
+                symbols_by_exchange[exchange] = sorted(exchange_symbols)
+            else:
+                symbols_by_exchange[exchange] = []
                 errors.append(exchange)
         except Exception:
+            symbols_by_exchange[exchange] = []
             errors.append(exchange)
-    return sorted(symbols),errors
 
-UNIVERSE, universe_errors=load_market_universe()
+    all_symbols = sorted(set().union(*[set(v) for v in symbols_by_exchange.values()]))
+    return all_symbols, errors, {k: len(v) for k, v in symbols_by_exchange.items()}
+
+UNIVERSE, universe_errors, universe_counts = load_market_universe()
 
 st.title("📈 VNS Quant 4.0")
 st.caption("Growth Stock Screen • HOSE + HNX + UPCoM • lọc thanh khoản toàn thị trường")
@@ -501,6 +527,15 @@ m1, m2, m3 = st.columns(3)
 m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
 m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
+with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_errors) or len(UNIVERSE) < 700):
+    st.write(" • ".join(f"{exchange}: {count} mã" for exchange, count in universe_counts.items()))
+    if universe_errors:
+        st.warning("Không lấy được danh sách đầy đủ từ: " + ", ".join(universe_errors))
+    if len(UNIVERSE) < 700:
+        st.warning(
+            "Danh sách nguồn hiện trả về ít hơn quy mô thị trường dự kiến. "
+            "Không nên coi đây là toàn bộ HOSE, HNX và UPCoM; cần đối chiếu nguồn dữ liệu độc lập."
+        )
 
 if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
     load_prices.clear()
