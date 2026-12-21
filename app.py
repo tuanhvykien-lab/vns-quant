@@ -534,7 +534,7 @@ with tab2:
     **Quant Score = 25% Momentum + 20% Mean Reversion + 20% Statistical Pattern + 15% Volume & Liquidity + 20% Risk & Stability.** Điểm các nhân tố là thứ hạng tương đối trong số mã có dữ liệu, không phải xác suất sinh lời. Top 20 chỉ đơn thuần là 20 mã điểm cao nhất.
 
     **Kiểm định:** mô hình cần được đánh giá ngoài mẫu, có tính phí, trượt giá, giới hạn thanh khoản và tránh nhìn trước dữ liệu. Rổ mã cố định hiện tại có survivorship bias; kết quả backtest chưa đủ để kết luận mô hình có lợi thế thực sự.
-    """))
+    """)
     st.write(f"Mã tải thành công: {len(price_map)}/{len(UNIVERSE)}")
     if failed:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
