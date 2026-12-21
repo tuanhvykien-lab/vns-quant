@@ -329,7 +329,7 @@ if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_market_index():
-    for ticker in ["^VNINDEX", "VNINDEX.VN"]:
+    for ticker in ["^VNINDEX.VN", "^VNINDEX", "VNINDEX.VN"]:
         try:
             raw = yf.download(ticker, period="2y", interval="1d", auto_adjust=True, progress=False, threads=False, timeout=20)
             if raw is not None and not raw.empty:
@@ -365,7 +365,8 @@ if market_frame is not None and not market_frame.empty:
                            else "Trung tính"))
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
-st.caption(f"Trạng thái VN-Index: {market_regime} • Relative Strength so với VN-Index")
+rs_available = int(rank["Relative Strength 20P"].notna().sum())
+st.caption(f"Trạng thái VN-Index: {market_regime} • Relative Strength có dữ liệu: {rs_available}/{len(rank)} mã")
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
