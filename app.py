@@ -446,7 +446,8 @@ latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
 top20 = rank[rank["Trên SMA50"]].sort_values("Quant Score", ascending=False).head(20).copy()
-eligible = candidates.head(max_positions).copy()
+# Portfolio is selected only from Top 20, while retaining the two-stage risk filters.
+eligible = candidates[candidates["Mã"].isin(top20["Mã"])].head(max_positions).copy()
 if not eligible.empty:
     inv_vol = 1 / eligible["Volatility 20P"].replace(0, np.nan)
     weights = (inv_vol / inv_vol.sum()).fillna(1 / len(eligible))
@@ -486,7 +487,7 @@ with tab1:
                        "vns_quant_top20.csv", "text/csv")
 with tab2:
     st.subheader("Danh mục mô phỏng tối đa 10 mã")
-    st.caption("Bộ lọc ứng viên: Quant Score ≥ 20, Return 20P dương, giá trên MA20 và MA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng; Return 60P là thông tin xác nhận, không còn là điều kiện loại cứng.")
+    st.caption("Danh mục chỉ chọn tối đa 10 mã từ Top 20 Quant, đồng thời phải đạt bộ lọc: Quant Score ≥ 20, Return 20P dương, giá trên MA20 và MA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng.")
     if eligible.empty:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
