@@ -492,7 +492,7 @@ with tab1:
     st.subheader("Top 20 cổ phiếu tiềm năng")
     st.caption(f"Trạng thái thị trường: {market_regime}")
     st.caption("Mô hình đánh giá theo 3 lớp: cổ phiếu dẫn đầu → điểm mua → rủi ro. Nhóm A/B được ưu tiên; nhóm C để theo dõi.")
-    show = top20[["Hạng Quant", "Mã", "Nhóm", "Quant Score",
+    show = top20[["Hạng Quant", "Mã", "Giá", "Nhóm", "Quant Score",
                   "Lớp 1 - Dẫn đầu", "Lớp 2 - Điểm mua", "Lớp 3 - Rủi ro",
                   "Đánh giá sức mạnh 60P", "VCP", "GTGD TB 20P"]].copy()
     show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
