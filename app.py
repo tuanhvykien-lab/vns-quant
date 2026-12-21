@@ -103,7 +103,7 @@ def safe_zscore(series):
 def make_features(symbol, frame, market_frame=None):
     c = frame["Close"].astype(float)
     v = frame["Volume"].astype(float)
-    if len(c) < 100 or c.iloc[-1] <= 0:
+    if len(c) < 150 or c.iloc[-1] <= 0:
         return None
     ret5 = c.pct_change(5).iloc[-1]
     ret20 = c.pct_change(20).iloc[-1]
@@ -162,10 +162,7 @@ def make_features(symbol, frame, market_frame=None):
         rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
         rs120 = ret120 - market_ret120 if pd.notna(market_ret120) else np.nan
 
-    # VCP theo khung 3-6 tháng gần nhất (120 phiên):
-    # chia thành ba nhịp 40 phiên để kiểm tra biên độ và ATR co hẹp dần.
-    # Khối lượng 20 phiên gần nhất so với 100 phiên trước; vị trí so với đỉnh 120 phiên.
-    # Đây là bộ lọc định lượng tham khảo, không thay thế nhận diện pivot bằng mắt.
+    # Strict quantitative VCP candidate check over 120 sessions.
     high_series = frame["High"].astype(float)
     low_series = frame["Low"].astype(float)
     prev_c = c.shift(1)
@@ -175,34 +172,28 @@ def make_features(symbol, frame, market_frame=None):
         (low_series - prev_c).abs()
     ], axis=1).max(axis=1)
     vcp_ranges, vcp_atrs = [], []
-    for start_idx in [len(frame) - 120, len(frame) - 80, len(frame) - 40]:
-        seg = frame.iloc[start_idx:start_idx + 40]
-        seg_close = seg["Close"].astype(float).mean()
-        seg_range = (
-            seg["High"].astype(float).max() - seg["Low"].astype(float).min()
-        ) / max(seg_close, 1)
-        seg_atr = tr_series.iloc[start_idx:start_idx + 40].mean() / max(seg_close, 1)
-        vcp_ranges.append(float(seg_range))
-        vcp_atrs.append(float(seg_atr))
-
-    def contraction_component(values, points_per_step):
-        score = 0.0
-        for earlier, later in zip(values[:-1], values[1:]):
-            ratio = later / max(earlier, 1e-9)
-            score += points_per_step * float(np.clip((1.0 - ratio) / 0.40, 0, 1))
-        return score
-
-    range_points = contraction_component(vcp_ranges, 17.5)  # tối đa 35 điểm
-    atr_points = contraction_component(vcp_atrs, 12.5)      # tối đa 25 điểm
-    vol_dry_ratio = v.tail(20).mean() / max(v.iloc[-120:-20].mean(), 1)
-    volume_points = float(np.clip((1.20 - vol_dry_ratio) / 0.70, 0, 1) * 20)
+    for start_idx in [len(frame)-120, len(frame)-80, len(frame)-40]:
+        seg = frame.iloc[start_idx:start_idx+40]
+        base = max(seg["Close"].astype(float).mean(), 1)
+        vcp_ranges.append(float((seg["High"].max()-seg["Low"].min())/base))
+        vcp_atrs.append(float(tr_series.iloc[start_idx:start_idx+40].mean()/base))
+    range_contracts = all(b <= a*0.95 for a,b in zip(vcp_ranges[:-1],vcp_ranges[1:]))
+    atr_contracts = all(b <= a*0.95 for a,b in zip(vcp_atrs[:-1],vcp_atrs[1:]))
+    vol_dry_ratio = v.tail(20).mean()/max(v.iloc[-60:-20].mean(),1)
     high120 = high_series.tail(120).max()
-    distance_from_high = max(high120 - c.iloc[-1], 0) / max(high120, 1)
-    proximity_points = float(np.clip((0.10 - distance_from_high) / 0.08, 0, 1) * 20)
-    vcp_score = float(np.clip(
-        range_points + atr_points + volume_points + proximity_points, 0, 100
-    ))
-    vcp_label = "Tốt" if vcp_score >= 70 else ("Trung bình" if vcp_score >= 45 else "Xấu")
+    distance_from_high = max(high120-c.iloc[-1],0)/max(high120,1)
+    trend_for_vcp = bool(pd.notna(sma150) and pd.notna(sma50_20ago) and c.iloc[-1]>sma50>sma150 and sma50>sma50_20ago)
+    volume_dry = bool(pd.notna(vol_dry_ratio) and vol_dry_ratio<=0.90)
+    near_pivot = bool(distance_from_high<=0.08)
+    range_points = float(sum(b<a for a,b in zip(vcp_ranges[:-1],vcp_ranges[1:]))/2*30)
+    atr_points = float(sum(b<a for a,b in zip(vcp_atrs[:-1],vcp_atrs[1:]))/2*25)
+    volume_points = float(np.clip((1.10-vol_dry_ratio)/0.50,0,1)*25) if pd.notna(vol_dry_ratio) else 0.0
+    proximity_points = float(np.clip((0.08-distance_from_high)/0.08,0,1)*20)
+    vcp_score_raw = range_points+atr_points+volume_points+proximity_points
+    vcp_pass = bool(trend_for_vcp and range_contracts and atr_contracts and volume_dry and near_pivot and vcp_score_raw>=65)
+    vcp_score = float(vcp_score_raw if vcp_pass else 0.0)
+    vcp_label = "Đạt VCP định lượng" if vcp_pass else "Không đạt VCP"
+
     return {
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
         "Return 5P": ret5, "Return 20P": ret20, "Return 60P": ret60, "Return 120P": ret120,
@@ -215,11 +206,11 @@ def make_features(symbol, frame, market_frame=None):
         "Relative Strength 20P": rs20, "Relative Strength 60P": rs60, "Relative Strength 120P": rs120,
         "Risk-adjusted Momentum": (0.5 * ret20 / max(vol20, 0.01) + 0.5 * ret60 / max(vol60, 0.01)),
         "Signal Stability": signal_stability,
-        "VCP Score": vcp_score, "VCP": vcp_label,
+        "VCP Score": vcp_score, "VCP": vcp_label,\n        "VCP Đạt": vcp_pass,
         "VCP Co hẹp 1": vcp_ranges[0], "VCP Co hẹp 2": vcp_ranges[1], "VCP Co hẹp 3": vcp_ranges[2],
         "VCP ATR 1": vcp_atrs[0], "VCP ATR 2": vcp_atrs[1], "VCP ATR 3": vcp_atrs[2],
         "VCP Điểm co hẹp": range_points, "VCP Điểm ATR": atr_points,
-        "VCP Điểm khối lượng": volume_points, "VCP Điểm vị trí": proximity_points,
+        "VCP Điểm khối lượng": volume_points, "VCP Điểm vị trí": proximity_points,\n        "VCP Range co hẹp": range_contracts, "VCP ATR co hẹp": atr_contracts,\n        "VCP Xu hướng": trend_for_vcp, "VCP Khối lượng cạn": volume_dry,
         "VCP Tỷ lệ KL": vol_dry_ratio,
         "Trên SMA50": bool(c.iloc[-1] > sma50),
         "Trên SMA100": bool(c.iloc[-1] > sma100),
@@ -250,8 +241,7 @@ def score_cross_section(data):
     # Statistical pattern: contraction proxy and persistence of constructive sessions.
     statistical_pattern = (
         0.50 * pd.to_numeric(df["VCP Score"], errors="coerce").fillna(0).clip(0, 100) +
-        0.30 * pd.to_numeric(df["Signal Stability"], errors="coerce").fillna(0).clip(0, 100) +
-        0.20 * pct_rank(df["VCP Tỷ lệ KL"], False)
+        0.50 * pd.to_numeric(df["Signal Stability"], errors="coerce").fillna(0).clip(0, 100)
     )
     # Volume/liquidity: tradability plus a moderate, non-extreme volume regime.
     liquidity_rank = pct_rank(np.log1p(df["GTGD TB 20P"].clip(lower=0)))
@@ -299,9 +289,8 @@ def select_setup_candidates(data):
 
     # Layer 2 — nền tích lũy: biên độ đã co hẹp, khối lượng không phình bất thường.
     accumulation_ok = (
-        (df["VCP Score"] >= 45) &
-        (df["Signal Stability"] >= 45) &
-        (df["VCP Tỷ lệ KL"] <= 1.15)
+        (df["VCP Đạt"]) &
+        (df["Signal Stability"] >= 45)
     )
 
     # Layer 3 — điểm vào tiềm năng: giá giữ trên MA20 và nằm cách đỉnh 60 phiên không quá 10%.
@@ -529,7 +518,16 @@ if not records:
     st.error("Không có mã nào đủ dữ liệu và đạt thanh khoản tối thiểu 5 tỷ đồng/ngày. Kiểm tra nguồn dữ liệu hoặc ngày giao dịch.")
     st.stop()
 
-rank = score_cross_section(pd.DataFrame(records))
+rank_all = score_cross_section(pd.DataFrame(records))
+vol_rank_all = rank_all["Volatility 20P"].rank(pct=True, method="average")
+rank = rank_all[
+    (rank_all["Giá"] > rank_all["SMA50"]) &
+    (rank_all["Giá"] > rank_all["SMA20"]) &
+    (rank_all["Return 20P"] > 0) &
+    (vol_rank_all <= 0.75) &
+    (rank_all["Quant Score"] >= 15)
+].copy().sort_values("Quant Score", ascending=False).reset_index(drop=True)
+rank.insert(0, "Hạng Quant", np.arange(1, len(rank)+1))
 vol_rank = rank["Volatility 20P"].rank(pct=True, method="average")
 rank["Đánh giá Volatility"] = np.select(
     [vol_rank <= 0.50, vol_rank <= 0.75, vol_rank > 0.75],
@@ -561,9 +559,8 @@ else:
     index_source = market_frame.attrs.get("source", "Nguồn dự phòng")
     st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 20P: {rs_available}/{len(rank)} mã • RS 60P: {rs60_available}/{len(rank)} mã")
 st.caption(f"Trạng thái VN-Index: {market_regime}")
-rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
-latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Còn {len(rank)} mã sau lọc thanh khoản ≥ 5 tỷ/ngày • Cache 30 phút")
+latest = pd.to_datetime(rank_all["Ngày dữ liệu"]).max()
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Đủ thanh khoản: {len(rank_all)} mã • Qua bộ lọc xu hướng/rủi ro/Quant: {len(rank)} mã • Cache 30 phút")
 
 # Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
 candidates = select_setup_candidates(rank)
@@ -572,7 +569,7 @@ candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
 tab0, tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab0:
     st.subheader("Top 20 cổ phiếu có Quant Score cao nhất toàn thị trường")
-    st.caption("Xếp hạng sau khi đã loại cổ phiếu có GTGD bình quân 20 phiên dưới 5 tỷ đồng/ngày.")
+    st.caption("Đã lọc thanh khoản ≥5 tỷ/ngày, giá trên MA20 và MA50, Return 20 phiên dương, Volatility không thuộc 25% cao nhất và Quant Score ≥15.")
     top20 = rank.head(20).copy()
     if top20.empty:
         st.warning("Chưa có cổ phiếu đủ dữ liệu và thanh khoản.")
@@ -609,9 +606,9 @@ with tab2:
     st.markdown("""
     **Bộ lọc 3 lớp tìm cổ phiếu có tiềm năng tăng mạnh**
 
-    **Lớp 1 — Xu hướng khỏe:** giá trên MA50; MA50 trên MA100 và đang đi lên; sức mạnh tương đối 60 phiên so với VN-Index dương; giá trị giao dịch bình quân 20 phiên tối thiểu 1 tỷ đồng.
+    **Lớp 1 — Xu hướng khỏe:** giá trên MA50; MA50 trên MA100 và đang đi lên; sức mạnh tương đối 60 phiên so với VN-Index dương; giá trị giao dịch bình quân 20 phiên tối thiểu 5 tỷ đồng.
 
-    **Lớp 2 — Nền tích lũy:** VCP định lượng 60 phiên từ 45/100; độ ổn định tín hiệu từ 45/100; khối lượng 20 phiên gần nhất không cao hơn 1,15 lần 40 phiên trước.
+    **Lớp 2 — Nền tích lũy:** cả hai lần co hẹp biên độ và ATR liên tiếp tối thiểu 5%; khối lượng 20 phiên gần nhất giảm ít nhất 10% so với 40 phiên trước; giá nằm trong 8% đỉnh 120 phiên và xu hướng trung hạn vẫn tăng. Đây là ứng viên VCP định lượng, không thay thế xác nhận bằng biểu đồ.
 
     **Lớp 3 — Sẵn sàng bứt phá:** giá trên MA20; cách đỉnh 60 phiên không quá 10%; sức mạnh tương đối 20 phiên dương.
 
