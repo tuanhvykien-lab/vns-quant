@@ -3,3 +3,4 @@ yfinance==0.2.66
 pandas>=2.2,<3
 numpy>=1.26,<3
 streamlit-autorefresh==1.0.1
+requests>=2.31,<3
