@@ -139,9 +139,10 @@ def make_features(symbol, frame, market_frame=None):
     sma50_series = c.rolling(50).mean()
     sma50 = sma50_series.iloc[-1]
     sma50_20ago = sma50_series.iloc[-21] if len(sma50_series) >= 21 else np.nan
+    sma50_60ago = sma50_series.iloc[-61] if len(sma50_series) >= 61 else np.nan
     sma100 = c.rolling(100).mean().iloc[-1]
     sma150 = c.rolling(150).mean().iloc[-1]
-    high20_prev = frame["High"].astype(float).iloc[-21:-1].max()
+    high60_prev = frame["High"].astype(float).iloc[-61:-1].max()
     high60 = frame["High"].astype(float).tail(60).max()
     distance_high60 = max(high60 - c.iloc[-1], 0) / max(high60, 1)
     breakout_volume_ratio = v.iloc[-1] / max(v.iloc[-21:-1].mean(), 1) if len(v) >= 21 else np.nan
@@ -254,7 +255,7 @@ def make_features(symbol, frame, market_frame=None):
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
         "Return 5P": ret5, "Return 20P": ret20, "Return 60P": ret60, "Return 120P": ret120,
         "SMA20": sma20, "SMA50": sma50, "SMA100": sma100, "SMA150": sma150,
-        "SMA50 20P trước": sma50_20ago, "Đỉnh 20P trước": high20_prev,
+        "SMA50 20P trước": sma50_20ago, "SMA50 60P trước": sma50_60ago, "Đỉnh 60P trước": high60_prev,
         "Khoảng cách đỉnh 60P": distance_high60, "KL breakout": breakout_volume_ratio, "ATR14": atr14,
         "Volatility 20P": vol20, "Volatility 60P": vol60, "Max Drawdown 60P": drawdown60,
         "GTGD TB 20P": avg_value20, "GTGD TB 60P": avg_value60,
@@ -390,20 +391,26 @@ def select_setup_candidates(data, return_all=False):
 
 
 def add_psca_assessment(data, market_regime):
-    """PSCA overlay: descriptive price, structure, context and action assessment."""
+    """PSCA focused on the latest 3–6 months (about 60–120 trading sessions)."""
     df = data.copy()
-    price_good = (df["Giá"] > df["SMA20"]) & (df["Giá"] > df["SMA50"])
-    price_mixed = df["Giá"] > df["SMA50"]
+    # Price: assess the medium-term trend rather than relying on MA20 alone.
+    price_good = (df["Giá"] > df["SMA50"]) & (df["Giá"] > df["SMA100"])
+    price_mixed = df["Giá"] > df["SMA100"]
+    # Structure: require the 50-session average to be above MA100 and rising
+    # over roughly three months; MA50 rising alone is a neutral structure.
     structure_good = (
         (df["SMA50"] > df["SMA100"]) &
-        (df["SMA50"] > df["SMA50 20P trước"])
+        (df["SMA50"] > df["SMA50 60P trước"])
     )
-    structure_mixed = df["SMA50"] > df["SMA50 20P trước"]
-    rs_positive = df["Relative Strength 60P"] > 0
+    structure_mixed = df["SMA50"] > df["SMA50 60P trước"]
+    # Context: use six-month relative strength, not only the 60-session figure.
+    rs_positive = df["Relative Strength 120P"] > 0
     context_positive = (market_regime == "Tích cực") & rs_positive
     context_neutral = (market_regime == "Trung tính") & rs_positive
+    # Entry trigger uses a 60-session breakout; volume is compared with
+    # the average of the 20 sessions before the current session.
     breakout = (
-        (df["Giá"] > df["Đỉnh 20P trước"]) &
+        (df["Giá"] > df["Đỉnh 60P trước"]) &
         (df["KL breakout"] >= 1.5) &
         structure_good & context_positive
     )
@@ -637,10 +644,12 @@ if not records:
 if market_frame is not None and not market_frame.empty:
     market_close = market_frame["Close"].dropna()
     market_last = market_close.iloc[-1]
-    market_sma50 = market_close.rolling(50).mean().iloc[-1]
+    market_sma100_series = market_close.rolling(100).mean()
+    market_sma100 = market_sma100_series.iloc[-1]
+    market_sma100_60ago = market_sma100_series.iloc[-61] if len(market_sma100_series) >= 61 else np.nan
     market_sma200 = market_close.rolling(200).mean().iloc[-1]
-    market_regime = ("Tích cực" if market_last > market_sma50 and market_sma50 > market_sma200
-                     else ("Tiêu cực" if market_last < market_sma50 and market_sma50 < market_sma200
+    market_regime = ("Tích cực" if market_last > market_sma100 > market_sma200 and market_sma100 > market_sma100_60ago
+                     else ("Tiêu cực" if market_last < market_sma100 < market_sma200 and market_sma100 < market_sma100_60ago
                            else "Trung tính"))
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
@@ -655,7 +664,7 @@ action_order = {
 }
 psca["Ưu tiên PSCA"] = psca["PSCA - Action"].map(action_order).fillna(4)
 psca = psca.sort_values(
-    ["Ưu tiên PSCA", "Relative Strength 60P", "GTGD TB 20P"],
+    ["Ưu tiên PSCA", "Relative Strength 120P", "GTGD TB 20P"],
     ascending=[True, False, False],
     na_position="last",
 ).reset_index(drop=True)
@@ -686,12 +695,12 @@ def show_psca_table(data, key):
     cols = [
         "Hạng PSCA", "Mã", "Giá", "PSCA - Price", "PSCA - Structure",
         "PSCA - Context", "PSCA - Action", "Relative Strength 20P",
-        "Relative Strength 60P", "GTGD TB 20P",
+        "Relative Strength 120P", "GTGD TB 20P",
     ]
     view = data[cols].copy()
     view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
     view["Relative Strength 20P"] = view["Relative Strength 20P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
-    view["Relative Strength 60P"] = view["Relative Strength 60P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+    view["Relative Strength 120P"] = view["Relative Strength 120P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
     view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
     st.dataframe(view, use_container_width=True, hide_index=True)
     st.download_button(
