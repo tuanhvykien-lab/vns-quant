@@ -514,13 +514,17 @@ rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
-top20 = rank.sort_values(["Nhóm", "Quant Score"], ascending=[True, False]).head(20).copy()
+# Bộ lọc cứng cho danh sách Top 20: loại mọi cổ phiếu có giá đóng cửa <= SMA50.
+eligible = rank[rank["Giá"] > rank["SMA50"]].copy()
+eligible = eligible.sort_values(["Nhóm", "Quant Score"], ascending=[True, False])
+eligible["Hạng Quant"] = np.arange(1, len(eligible) + 1)
+top20 = eligible.head(20).copy()
 
 tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
     st.subheader("Top 20 cổ phiếu tiềm năng")
     st.caption(f"Trạng thái thị trường: {market_regime}")
-    st.caption("Mô hình đánh giá theo 3 lớp: cổ phiếu dẫn đầu → điểm mua → rủi ro. Nhóm A/B được ưu tiên; nhóm C để theo dõi.")
+    st.caption(f"Top 20 chỉ gồm cổ phiếu có giá trên MA50. Đã loại {len(rank) - len(eligible)} mã nằm dưới hoặc bằng MA50. Nhóm A/B được ưu tiên; nhóm C vẫn có thể xuất hiện nếu đạt điều kiện MA50.")
     show = top20[["Hạng Quant", "Mã", "Giá", "Nhóm", "Quant Score",
                   "Lớp 1 - Dẫn đầu", "Lớp 2 - Điểm mua", "Lớp 3 - Rủi ro",
                   "Đánh giá sức mạnh 60P", "VCP", "GTGD TB 20P"]].copy()
