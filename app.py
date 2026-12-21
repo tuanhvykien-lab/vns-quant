@@ -446,6 +446,8 @@ latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
 top20 = rank[rank["Trên SMA50"]].sort_values("Quant Score", ascending=False).head(20).copy()
+
+tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
     st.subheader("Top 20 theo Quant Score")
     st.caption(f"Trạng thái thị trường: {market_regime}")
@@ -471,7 +473,7 @@ with tab1:
                            "vns_quant_filtered.csv", "text/csv")
     st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
                        "vns_quant_top20.csv", "text/csv")
-with tab3:
+with tab2:
     st.markdown("""
     **Sáu nhóm nhân tố cốt lõi VNS Quant 4.0**
     - Momentum (25%): lợi suất 20 và 60 phiên.
