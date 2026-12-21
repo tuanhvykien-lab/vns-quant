@@ -156,22 +156,18 @@ def make_features(symbol, frame, market_frame=None):
 
 def score_cross_section(data):
     df = data.copy()
-    # Factor signals: momentum, trend, relative strength, liquidity/abnormal volume,
-    # risk-adjusted momentum, reversal, stability and VCP.
+    # Six core factors: Momentum 25%, Trend 20%, Relative Strength 20%,
+    # Liquidity 15%, Risk-adjusted Momentum 10%, VCP 10%.
     df["F_momentum"] = 0.55 * safe_zscore(df["Return 20P"]) + 0.45 * safe_zscore(df["Return 60P"])
     df["F_trend"] = 0.55 * safe_zscore(df["Giá"] / df["SMA50"] - 1) + 0.45 * safe_zscore(df["Giá"] / df["SMA100"] - 1)
-    df["F_reversal"] = -safe_zscore(df["Return 5P"])
     df["F_relative_strength"] = 0.55 * safe_zscore(df["Relative Strength 20P"]) + 0.45 * safe_zscore(df["Relative Strength 60P"])
     df["F_liquidity"] = 0.65 * safe_zscore(np.log1p(df["GTGD TB 20P"])) + 0.20 * safe_zscore(df["Volume ratio"]) + 0.15 * safe_zscore(df["Abnormal Volume"])
-    df["F_risk"] = -0.6 * safe_zscore(df["Volatility 20P"]) - 0.4 * safe_zscore(df["Volatility 60P"])
     df["F_risk_adjusted"] = safe_zscore(df["Risk-adjusted Momentum"])
-    df["F_stability"] = safe_zscore(df["Signal Stability"])
     df["F_vcp"] = safe_zscore(df["VCP Score"])
     composite = (
         0.25 * df["F_momentum"] + 0.20 * df["F_trend"] +
-        0.15 * df["F_relative_strength"] + 0.15 * df["F_liquidity"] +
-        0.10 * df["F_risk_adjusted"] + 0.05 * df["F_reversal"] +
-        0.05 * df["F_stability"] + 0.05 * df["F_vcp"]
+        0.20 * df["F_relative_strength"] + 0.15 * df["F_liquidity"] +
+        0.10 * df["F_risk_adjusted"] + 0.10 * df["F_vcp"]
     )
     # Cross-sectional relative score, displayed on a -100..+100 scale.
     df["Quant Score"] = (composite * 50).clip(-100, 100).round(1)
@@ -390,9 +386,8 @@ with tab1:
     st.subheader("Top 20 theo Quant Score")
     st.caption(f"Trạng thái thị trường: {market_regime}")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
-    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "VCP", "Tín hiệu", "Return 20P", "Return 60P",
-                  "Relative Strength 20P", "Relative Strength 60P", "Abnormal Volume", "Signal Stability",
-                  "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
+    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu", "VCP", "Return 20P", "Return 60P",
+                  "Relative Strength 20P", "Relative Strength 60P", "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
     for col in ["Return 20P", "Return 60P", "Relative Strength 20P", "Relative Strength 60P", "Volatility 20P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
     show["Abnormal Volume"] = show["Abnormal Volume"].map(lambda x: f"{x:.2f}x" if pd.notna(x) else "—")
@@ -432,15 +427,14 @@ with tab2:
     st.caption("Cách tính mức giá tham khảo ATR(14): giá mua tham chiếu = giá đóng cửa mới nhất; cắt lỗ = giá mua − 2×ATR; chốt lời = giá mua + 3×ATR. Đây là mức mô phỏng theo biến động lịch sử, không phải khuyến nghị hay lệnh giao dịch. Chưa tính phí, thuế, trượt giá, lô giao dịch, biên độ, room và giới hạn thanh khoản.")
 with tab3:
     st.markdown("""
-    **Các nhóm nhân tố VNS Quant 4.0**
+    **Sáu nhóm nhân tố cốt lõi VNS Quant 4.0**
     - Momentum (25%): lợi suất 20 và 60 phiên.
     - Trend (20%): vị trí giá so với SMA50 và SMA100.
-    - Relative Strength (15%): lợi suất vượt trội so với VN-Index trong 20 và 60 phiên.
-    - Liquidity & Abnormal Volume (15%): giá trị giao dịch, tỷ lệ khối lượng gần đây và khối lượng bất thường.
-    - Risk-adjusted Momentum (10%): momentum chia cho biến động giá.
-    - Reversal (5%): biến động 5 phiên.
-    - Signal Stability (5%): tỷ lệ phiên gần đây giá trên SMA50 đồng thời có momentum 20 phiên dương.
-    - VCP (5%): điểm nhận diện co hẹp, khô khối lượng và giá gần đỉnh.
+    - Relative Strength (20%): lợi suất vượt trội so với VN-Index trong 20 và 60 phiên.
+    - Liquidity (15%): giá trị giao dịch bình quân, tỷ lệ khối lượng gần đây và khối lượng bất thường.
+    - Risk-adjusted Momentum (10%): momentum điều chỉnh theo biến động giá.
+    - VCP (10%): điểm nhận diện co hẹp, khô khối lượng và giá gần đỉnh.
+    Tổng trọng số: 100%. Reversal và Signal Stability không còn đóng góp vào Quant Score; các phép đo phụ này không hiển thị trong bảng Top 20.
 
     **Market Regime:** trạng thái VN-Index dựa trên vị trí so với SMA50/SMA200 và thứ tự hai đường trung bình; đây là bộ lọc bối cảnh, chưa tự động thay đổi tỷ trọng danh mục.
     Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
