@@ -144,7 +144,7 @@ def make_features(symbol, frame, market_frame=None):
     high20_prev = frame["High"].astype(float).iloc[-21:-1].max()
     high60 = frame["High"].astype(float).tail(60).max()
     distance_high60 = max(high60 - c.iloc[-1], 0) / max(high60, 1)
-    breakout_volume_ratio = v.iloc[-1] / max(v.tail(20).mean(), 1)
+    breakout_volume_ratio = v.iloc[-1] / max(v.iloc[-21:-1].mean(), 1) if len(v) >= 21 else np.nan
     prev_close = c.shift(1)
     true_range = pd.concat([
         frame["High"].astype(float) - frame["Low"].astype(float),
@@ -634,124 +634,107 @@ if not records:
     st.error("Không có mã nào đủ dữ liệu và đạt thanh khoản tối thiểu 5 tỷ đồng/ngày. Kiểm tra nguồn dữ liệu hoặc ngày giao dịch.")
     st.stop()
 
-rank_all = score_cross_section(pd.DataFrame(records))
-vol_rank_all = rank_all["Volatility 20P"].rank(pct=True, method="average")
-rank = rank_all[
-    (rank_all["Giá"] > rank_all["SMA50"]) &
-    (rank_all["Giá"] > rank_all["SMA20"]) &
-    (rank_all["Return 20P"] > 0) &
-    (vol_rank_all <= 0.75) &
-    (rank_all["Quant Score"] >= 15)
-].copy().sort_values("Quant Score", ascending=False).reset_index(drop=True)
-rank.insert(0, "Hạng Quant", np.arange(1, len(rank)+1))
-vol_rank = rank["Volatility 20P"].rank(pct=True, method="average")
-rank["Đánh giá Volatility"] = np.select(
-    [vol_rank <= 0.50, vol_rank <= 0.75, vol_rank > 0.75],
-    ["Tốt", "Trung bình", "Xấu"], default="—"
-)
-for rs_col, eval_col in [("Relative Strength 20P", "Đánh giá sức mạnh 20P"), ("Relative Strength 60P", "Đánh giá sức mạnh 60P")]:
-    rs_rank = rank[rs_col].rank(pct=True, method="average")
-    rank[eval_col] = np.select(
-        [rs_rank >= 0.75, rs_rank >= 0.25],
-        ["Tốt", "Trung bình"], default="Xấu"
-    )
-    rank.loc[rank[rs_col].isna(), eval_col] = "—"
 if market_frame is not None and not market_frame.empty:
     market_close = market_frame["Close"].dropna()
     market_last = market_close.iloc[-1]
     market_sma50 = market_close.rolling(50).mean().iloc[-1]
     market_sma200 = market_close.rolling(200).mean().iloc[-1]
-    market_ret20 = market_close.pct_change(20).iloc[-1]
     market_regime = ("Tích cực" if market_last > market_sma50 and market_sma50 > market_sma200
                      else ("Tiêu cực" if market_last < market_sma50 and market_sma50 < market_sma200
                            else "Trung tính"))
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
-rank_all = add_psca_assessment(rank_all, market_regime)
-rank = add_psca_assessment(rank, market_regime)
-rs_available = int(rank["Relative Strength 20P"].notna().sum())
-rs60_available = int(rank["Relative Strength 60P"].notna().sum())
+
+# PSCA is the sole decision framework in this version.
+psca = add_psca_assessment(pd.DataFrame(records), market_regime)
+action_order = {
+    "Breakout xác nhận": 0,
+    "Chờ điểm mua": 1,
+    "Theo dõi": 2,
+    "Đứng ngoài": 3,
+}
+psca["Ưu tiên PSCA"] = psca["PSCA - Action"].map(action_order).fillna(4)
+psca = psca.sort_values(
+    ["Ưu tiên PSCA", "Relative Strength 60P", "GTGD TB 20P"],
+    ascending=[True, False, False],
+    na_position="last",
+).reset_index(drop=True)
+psca.insert(0, "Hạng PSCA", np.arange(1, len(psca) + 1))
+
+rs_available = int(psca["Relative Strength 20P"].notna().sum())
+rs60_available = int(psca["Relative Strength 60P"].notna().sum())
 if market_frame is None or market_frame.empty or rs_available == 0:
-    st.warning("Chưa tải được dữ liệu lịch sử VN-Index từ Yahoo Finance; RS 20P/60P tạm thời không thể tính. Kiểm tra trạng thái nguồn dữ liệu.")
+    st.warning("Chưa tải được dữ liệu VN-Index; phần Context/Relative Strength sẽ thiếu độ tin cậy. Hãy kiểm tra nguồn dữ liệu.")
 else:
     index_source = market_frame.attrs.get("source", "Nguồn dự phòng")
-    st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 20P: {rs_available}/{len(rank)} mã • RS 60P: {rs60_available}/{len(rank)} mã")
-st.caption(f"Trạng thái VN-Index: {market_regime}")
-latest = pd.to_datetime(rank_all["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Đủ thanh khoản: {len(rank_all)} mã • Qua bộ lọc xu hướng/rủi ro/Quant: {len(rank)} mã • Cache 30 phút")
+    st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 20P: {rs_available}/{len(psca)} mã • RS 60P: {rs60_available}/{len(psca)} mã")
 
-# Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
-setup_all = select_setup_candidates(rank_all, return_all=True)
-candidates = setup_all[setup_all["Đạt bộ lọc 3 lớp"]].copy().reset_index(drop=True)
-candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
+st.caption(f"Trạng thái thị trường: {market_regime}")
+latest = pd.to_datetime(psca["Ngày dữ liệu"]).max()
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • Đủ thanh khoản ≥5 tỷ/ngày: {len(psca)} mã")
 
-tab0, tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
+action_counts = psca["PSCA - Action"].value_counts()
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Breakout xác nhận", int(action_counts.get("Breakout xác nhận", 0)))
+c2.metric("Chờ điểm mua", int(action_counts.get("Chờ điểm mua", 0)))
+c3.metric("Theo dõi", int(action_counts.get("Theo dõi", 0)))
+c4.metric("Đứng ngoài", int(action_counts.get("Đứng ngoài", 0)))
+
+tab0, tab1, tab2 = st.tabs(["🎯 Cơ hội PSCA", "📋 Toàn bộ mã theo PSCA", "📖 Phương pháp PSCA"])
+
+def show_psca_table(data, key):
+    cols = [
+        "Hạng PSCA", "Mã", "Giá", "PSCA - Price", "PSCA - Structure",
+        "PSCA - Context", "PSCA - Action", "Relative Strength 20P",
+        "Relative Strength 60P", "GTGD TB 20P",
+    ]
+    view = data[cols].copy()
+    view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+    view["Relative Strength 20P"] = view["Relative Strength 20P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+    view["Relative Strength 60P"] = view["Relative Strength 60P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+    view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+    st.dataframe(view, use_container_width=True, hide_index=True)
+    st.download_button(
+        "Tải danh sách CSV",
+        data.to_csv(index=False).encode("utf-8-sig"),
+        f"vns_quant_psca_{key}.csv",
+        "text/csv",
+        key=f"download_psca_{key}",
+    )
+
 with tab0:
-    st.subheader("Top 20 cổ phiếu có Quant Score cao nhất toàn thị trường")
-    st.caption("Đã lọc thanh khoản ≥5 tỷ/ngày, giá trên MA20 và MA50, Return 20 phiên dương, Volatility không thuộc 25% cao nhất và Quant Score ≥15.")
-    top20 = rank.head(20).copy()
-    if top20.empty:
-        st.warning("Chưa có cổ phiếu đủ dữ liệu và thanh khoản.")
+    st.subheader("Cổ phiếu có hành động PSCA tích cực")
+    opportunities = psca[psca["PSCA - Action"].isin(["Breakout xác nhận", "Chờ điểm mua", "Theo dõi"])].copy()
+    if opportunities.empty:
+        st.warning("Chưa có mã nào đạt trạng thái theo dõi trở lên. Xem tab Toàn bộ mã để kiểm tra các điều kiện Price, Structure và Context.")
     else:
-        top_show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu",
-                          "PSCA - Price", "PSCA - Structure", "PSCA - Context", "PSCA - Action",
-                          "Đánh giá Volatility", "Đánh giá sức mạnh 20P",
-                          "Đánh giá sức mạnh 60P", "GTGD TB 20P", "VCP"]].copy()
-        top_show["Giá"] = top_show["Giá"].map(lambda x: f"{x:,.0f}")
-        top_show["GTGD TB 20P"] = top_show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
-        st.dataframe(top_show, use_container_width=True, hide_index=True)
-        st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
-                           "vns_quant_top20.csv", "text/csv")
+        show_psca_table(opportunities, "opportunities")
 
 with tab1:
-    st.subheader("Cổ phiếu có nền tích lũy và tiềm năng bứt phá")
-    st.caption(f"Trạng thái thị trường: {market_regime}")
-    st.caption("Sàng lọc 3 lớp trên toàn bộ mã đủ dữ liệu và thanh khoản, độc lập với bộ lọc Top 20 Quant. VCP là tín hiệu ưu tiên nhưng không còn là điều kiện bắt buộc duy nhất; điểm thiết lập xếp hạng các mã đạt đủ 3 lớp.")
-    st.metric("Số mã đạt đủ 3 lớp", len(candidates))
-    if candidates.empty:
-        st.warning("Hiện chưa có mã nào vượt đủ 3 lớp. Hãy xem số lượng từng lớp bên dưới để biết điều kiện nào đang loại nhiều mã nhất.")
-        layer_counts = {col: int((setup_all[col] == "Đạt").sum()) for col in ["Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá"]}
-        st.write(layer_counts)
-    else:
-        show = candidates[["Hạng thiết lập", "Mã", "Giá", "Điểm thiết lập",
-                           "PSCA - Price", "PSCA - Structure", "PSCA - Context", "PSCA - Action",
-                           "Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá",
-                           "VCP Score", "Signal Stability", "Relative Strength 60P",
-                           "Khoảng cách đỉnh 60P", "GTGD TB 20P"]].copy()
-        show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
-        show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
-        show["Relative Strength 60P"] = show["Relative Strength 60P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
-        show["Khoảng cách đỉnh 60P"] = show["Khoảng cách đỉnh 60P"].map(lambda x: f"{x:.1%}")
-        st.dataframe(show, use_container_width=True, hide_index=True)
-        st.download_button("Tải danh sách đạt chuẩn CSV", candidates.to_csv(index=False).encode("utf-8-sig"),
-                           "vns_quant_candidates.csv", "text/csv")
+    st.subheader("Toàn bộ cổ phiếu đủ dữ liệu và thanh khoản")
+    st.caption("Danh sách không bị lọc trước bằng Quant Score hoặc VCP. Các mã được phân loại trực tiếp theo Price, Structure, Context và Action.")
+    show_psca_table(psca, "all")
+
 with tab2:
     st.markdown("""
-    **PSCA — đánh giá bốn lớp trước khi ra quyết định**
+    **PSCA — phương pháp duy nhất dùng để phân loại cổ phiếu**
 
-    - **Price:** vị trí giá so với MA20 và MA50.
-    - **Structure:** MA50 so với MA100 và độ dốc MA50; đây là đại diện định lượng cho cấu trúc xu hướng, chưa phải nhận diện đầy đủ HH/HL bằng pivot.
-    - **Context:** kết hợp trạng thái VN-Index với RS 60 phiên của cổ phiếu.
-    - **Action:** breakout chỉ được xác nhận khi giá vượt đỉnh 20 phiên trước, khối lượng phiên hiện tại ít nhất 1,5 lần bình quân 20 phiên, cấu trúc tốt và bối cảnh thị trường thuận lợi. Các trạng thái còn lại là chờ điểm mua, theo dõi hoặc đứng ngoài.
+    - **Price (Giá):** Tốt khi giá nằm trên cả MA20 và MA50; Trung bình khi chỉ nằm trên MA50; Yếu khi nằm dưới MA50.
+    - **Structure (Cấu trúc):** Tốt khi MA50 nằm trên MA100 và MA50 đang dốc lên so với 20 phiên trước; Trung bình khi MA50 đang dốc lên; Yếu trong các trường hợp còn lại. Đây là proxy xu hướng, chưa phải nhận diện swing HH/HL hoàn chỉnh.
+    - **Context (Bối cảnh):** Thuận lợi khi VN-Index ở trạng thái tích cực và RS 60 phiên của cổ phiếu dương; Trung tính khi VN-Index trung tính và RS 60 phiên dương; các trường hợp khác là Bất lợi.
+    - **Action (Hành động):** Breakout xác nhận khi giá vượt đỉnh 20 phiên trước, khối lượng hiện tại ít nhất 1,5 lần bình quân 20 phiên trước đó, Structure tốt và Context thuận lợi. Chờ điểm mua khi Price và Structure tốt, Context thuận lợi/trung tính. Theo dõi khi giá trên MA50 và RS60 dương. Còn lại là Đứng ngoài.
 
-    **Cách dùng:** Quant Score xếp hạng toàn thị trường; VCP kiểm tra nền co hẹp; PSCA hiển thị bối cảnh và hành động. PSCA ở phiên bản này là lớp đánh giá bổ sung, chưa dùng để loại mã khỏi Top 20 hoặc thay thế kiểm định walk-forward. "Breakout xác nhận" là tín hiệu sàng lọc, không phải lệnh mua tự động.
+    **Thứ tự ưu tiên:** Breakout xác nhận → Chờ điểm mua → Theo dõi → Đứng ngoài. PSCA là hệ thống sàng lọc và hỗ trợ quyết định, không phải lệnh mua/bán tự động.
 
-    **Bộ lọc 3 lớp tìm cổ phiếu có tiềm năng tăng mạnh**
-
-    **Lớp 1 — Xu hướng khỏe:** giá trên MA50; MA50 trên MA100 và đang đi lên; sức mạnh tương đối 60 phiên so với VN-Index dương; giá trị giao dịch bình quân 20 phiên tối thiểu 5 tỷ đồng.
-
-    **Lớp 2 — Nền tích lũy:** cả hai lần co hẹp biên độ và ATR liên tiếp tối thiểu 5%; khối lượng 20 phiên gần nhất giảm ít nhất 10% so với 40 phiên trước; giá nằm trong 8% đỉnh 120 phiên và xu hướng trung hạn vẫn tăng. Đây là ứng viên VCP định lượng, không thay thế xác nhận bằng biểu đồ.
-
-    **Lớp 3 — Sẵn sàng bứt phá:** giá trên MA20; cách đỉnh 60 phiên không quá 10%; sức mạnh tương đối 20 phiên dương.
-
-    **Xếp hạng:** chỉ sau khi vượt đủ ba lớp, cổ phiếu mới được xếp theo Điểm thiết lập (RS60 30%, VCP 30%, ổn định 20%, gần đỉnh 10%, thanh khoản 10%). Điểm không thể bù cho điều kiện bị trượt.
-
-    Không ép đủ 20 mã. Nếu không có cổ phiếu đạt chuẩn, danh sách để trống. Các ngưỡng là phiên bản thử nghiệm cần đánh giá qua dữ liệu ngoài mẫu; VCP là đại diện định lượng, không phải nhận diện mẫu hình bằng mắt.    """)
-    st.write(f"Mã tải thành công: {len(price_map)}/{len(UNIVERSE)}")
+    **Phạm vi dữ liệu:** HOSE, HNX và UPCoM; chỉ giữ mã có dữ liệu đủ dài và giá trị giao dịch bình quân 20 phiên từ 5 tỷ đồng/ngày. Nguồn giá hiện tại là Yahoo Finance, nên có thể thiếu mã hoặc dữ liệu chậm.
+    """)
+    st.write(f"Danh sách mã từ nguồn: {len(UNIVERSE)}")
+    st.write(f"Mã tải được: {len(price_map)}")
+    st.write(f"Mã đủ thanh khoản và được PSCA đánh giá: {len(psca)}")
     if failed:
-        st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
+        st.write("Mã thiếu dữ liệu giá: " + ", ".join(failed))
 
-st.caption("VNS Quant 4.0 • Bản thử nghiệm nghiên cứu • Không tự động đặt lệnh")
+st.caption("VNS Quant 4.0 • PSCA-only • Không tự động đặt lệnh")
 
 
 with tab3:
