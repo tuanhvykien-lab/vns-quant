@@ -144,20 +144,46 @@ def make_features(symbol, frame, market_frame=None):
         rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
         rs120 = ret120 - market_ret120 if pd.notna(market_ret120) else np.nan
 
-    # Approximate VCP: three contracting 15-session ranges, volume dry-up, price near 20-session high.
-    ranges = []
-    for end in [len(frame) - 30, len(frame) - 15, len(frame)]:
-        seg = frame.iloc[end - 15:end]
+    # VCP nâng cấp: đo độ co hẹp của 3 nền 20 phiên, ATR giảm, volume dry-up
+    # và vị trí giá gần pivot. Đây là bộ lọc định lượng tham khảo, không thay thế
+    # việc nhận diện trực quan các nhịp pullback/pivot theo phương pháp Minervini.
+    high_series = frame["High"].astype(float)
+    low_series = frame["Low"].astype(float)
+    prev_c = c.shift(1)
+    tr_series = pd.concat([
+        high_series - low_series,
+        (high_series - prev_c).abs(),
+        (low_series - prev_c).abs()
+    ], axis=1).max(axis=1)
+    vcp_ranges, vcp_atrs = [], []
+    for start_idx in [len(frame) - 60, len(frame) - 40, len(frame) - 20]:
+        seg = frame.iloc[start_idx:start_idx + 20]
         seg_close = seg["Close"].astype(float).mean()
-        ranges.append((seg["High"].astype(float).max() - seg["Low"].astype(float).min()) / max(seg_close, 1))
-    contraction_points = (25 if ranges[0] > ranges[1] else 0) + (25 if ranges[1] > ranges[2] else 0)
-    vol_dry_ratio = v.tail(10).mean() / max(v.iloc[-20:-10].mean(), 1)
-    volume_points = float(np.clip((1.2 - vol_dry_ratio) / 0.6, 0, 1) * 25)
-    high20 = frame["High"].astype(float).tail(20).max()
+        seg_range = (
+            seg["High"].astype(float).max() - seg["Low"].astype(float).min()
+        ) / max(seg_close, 1)
+        seg_atr = tr_series.iloc[start_idx:start_idx + 20].mean() / max(seg_close, 1)
+        vcp_ranges.append(float(seg_range))
+        vcp_atrs.append(float(seg_atr))
+
+    def contraction_component(values, points_per_step):
+        score = 0.0
+        for earlier, later in zip(values[:-1], values[1:]):
+            ratio = later / max(earlier, 1e-9)
+            score += points_per_step * float(np.clip((1.0 - ratio) / 0.40, 0, 1))
+        return score
+
+    range_points = contraction_component(vcp_ranges, 17.5)  # tối đa 35 điểm
+    atr_points = contraction_component(vcp_atrs, 12.5)      # tối đa 25 điểm
+    vol_dry_ratio = v.tail(10).mean() / max(v.iloc[-30:-10].mean(), 1)
+    volume_points = float(np.clip((1.20 - vol_dry_ratio) / 0.70, 0, 1) * 20)
+    high20 = high_series.tail(20).max()
     distance_from_high = max(high20 - c.iloc[-1], 0) / max(high20, 1)
-    proximity_points = float(np.clip((0.10 - distance_from_high) / 0.07, 0, 1) * 25)
-    vcp_score = contraction_points + volume_points + proximity_points
-    vcp_label = "Tốt" if vcp_score >= 70 else ("Theo dõi" if vcp_score >= 50 else "Chưa rõ")
+    proximity_points = float(np.clip((0.10 - distance_from_high) / 0.08, 0, 1) * 20)
+    vcp_score = float(np.clip(
+        range_points + atr_points + volume_points + proximity_points, 0, 100
+    ))
+    vcp_label = "Tốt" if vcp_score >= 70 else ("Trung bình" if vcp_score >= 45 else "Xấu")
     return {
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
         "Return 5P": ret5, "Return 20P": ret20, "Return 60P": ret60, "Return 120P": ret120,
@@ -171,7 +197,10 @@ def make_features(symbol, frame, market_frame=None):
         "Risk-adjusted Momentum": (0.5 * ret20 / max(vol20, 0.01) + 0.5 * ret60 / max(vol60, 0.01)),
         "Signal Stability": signal_stability,
         "VCP Score": vcp_score, "VCP": vcp_label,
-        "VCP Co hẹp 1": ranges[0], "VCP Co hẹp 2": ranges[1], "VCP Co hẹp 3": ranges[2],
+        "VCP Co hẹp 1": vcp_ranges[0], "VCP Co hẹp 2": vcp_ranges[1], "VCP Co hẹp 3": vcp_ranges[2],
+        "VCP ATR 1": vcp_atrs[0], "VCP ATR 2": vcp_atrs[1], "VCP ATR 3": vcp_atrs[2],
+        "VCP Điểm co hẹp": range_points, "VCP Điểm ATR": atr_points,
+        "VCP Điểm khối lượng": volume_points, "VCP Điểm vị trí": proximity_points,
         "VCP Tỷ lệ KL": vol_dry_ratio,
         "Trên SMA50": bool(c.iloc[-1] > sma50),
         "Trên SMA100": bool(c.iloc[-1] > sma100),
