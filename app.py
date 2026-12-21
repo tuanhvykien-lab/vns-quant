@@ -268,6 +268,53 @@ def score_cross_section(data):
     )
     return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
+def select_setup_candidates(data):
+    """Three-stage growth-stock screen: trend, contraction, then breakout readiness."""
+    df = data.copy()
+
+    # Layer 1 — loại cổ phiếu yếu: xu hướng trung hạn phải khỏe và RS phải dương.
+    trend_ok = (
+        (df["Giá"] > df["SMA50"]) &
+        (df["SMA50"] > df["SMA100"]) &
+        (df["SMA50"] > df["SMA50 20P trước"]) &
+        (df["Relative Strength 60P"] > 0) &
+        (df["GTGD TB 20P"] >= 1_000_000_000)
+    )
+
+    # Layer 2 — nền tích lũy: biên độ đã co hẹp, khối lượng không phình bất thường.
+    accumulation_ok = (
+        (df["VCP Score"] >= 45) &
+        (df["Signal Stability"] >= 45) &
+        (df["VCP Tỷ lệ KL"] <= 1.15)
+    )
+
+    # Layer 3 — điểm vào tiềm năng: giá giữ trên MA20 và nằm cách đỉnh 60 phiên không quá 10%.
+    breakout_ok = (
+        (df["Giá"] > df["SMA20"]) &
+        (df["Khoảng cách đỉnh 60P"] <= 0.10) &
+        (df["Relative Strength 20P"] > 0)
+    )
+
+    df["Lớp 1 - Xu hướng"] = np.where(trend_ok, "Đạt", "Loại")
+    df["Lớp 2 - Tích lũy"] = np.where(accumulation_ok, "Đạt", "Loại")
+    df["Lớp 3 - Bứt phá"] = np.where(breakout_ok, "Đạt", "Loại")
+    df["Đạt bộ lọc 3 lớp"] = trend_ok & accumulation_ok & breakout_ok
+
+    # Chỉ dùng điểm để sắp thứ tự các mã đã qua đủ 3 lớp, không dùng điểm để cứu mã bị loại.
+    rs_score = df["Relative Strength 60P"].rank(pct=True).fillna(0.0) * 100
+    vcp_score = pd.to_numeric(df["VCP Score"], errors="coerce").fillna(0).clip(0, 100)
+    stability = pd.to_numeric(df["Signal Stability"], errors="coerce").fillna(0).clip(0, 100)
+    proximity = (100 * (1 - df["Khoảng cách đỉnh 60P"].clip(0, 0.10) / 0.10)).clip(0, 100)
+    liquidity = np.log1p(df["GTGD TB 20P"].clip(lower=0)).rank(pct=True).fillna(0) * 100
+    df["Điểm thiết lập"] = (
+        0.30 * rs_score + 0.30 * vcp_score + 0.20 * stability +
+        0.10 * proximity + 0.10 * liquidity
+    ).round(1)
+    return df[df["Đạt bộ lọc 3 lớp"]].sort_values(
+        "Điểm thiết lập", ascending=False
+    ).reset_index(drop=True)
+
+
 def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
     close_panel = pd.concat(
@@ -291,7 +338,7 @@ def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None
         if not records:
             continue
 
-        ranked = score_cross_section(pd.DataFrame(records))
+        ranked = select_setup_candidates(pd.DataFrame(records))
         selected = ranked.head(max_positions).copy()
 
         current_weights = {}
@@ -496,45 +543,44 @@ rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
-# Top 20 là 20 mã có Quant Score cao nhất trong số cổ phiếu tải được.
-rank = rank.sort_values("Quant Score", ascending=False).reset_index(drop=True)
-rank["Hạng Quant"] = np.arange(1, len(rank) + 1)
-top20 = rank.head(20).copy()
+# Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
+candidates = select_setup_candidates(rank)
+candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
+layer1_count = int((rank["Lớp 1 - Xu hướng"] == "Đạt").sum()) if "Lớp 1 - Xu hướng" in rank else 0
 
-tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
+tab1, tab2, tab3 = st.tabs(["🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
-    st.subheader("Top 20 cổ phiếu theo Quant Score")
+    st.subheader("Cổ phiếu có nền tích lũy và tiềm năng bứt phá")
     st.caption(f"Trạng thái thị trường: {market_regime}")
-    st.caption("Xếp hạng toàn bộ mã có dữ liệu theo điểm tổng hợp 5 nhóm nhân tố; không ép điều kiện giá trên MA50 hay nhãn A/B/C.")
-    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score",
-                  "Momentum", "Mean Reversion", "Statistical Pattern",
-                  "Volume & Liquidity", "Risk & Stability",
-                  "Đánh giá Volatility", "GTGD TB 20P"]].copy()
-    show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
-    show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
-    st.dataframe(show, use_container_width=True, hide_index=True)
-    st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
-                       "vns_quant_top20.csv", "text/csv")
+    st.caption("Không ép đủ 20 mã. Chỉ hiển thị cổ phiếu vượt qua đồng thời cả 3 lớp; điểm thiết lập chỉ sắp thứ tự trong nhóm đạt chuẩn.")
+    st.metric("Số mã đạt đủ 3 lớp", len(candidates))
+    if candidates.empty:
+        st.warning("Hiện chưa có mã nào đạt đủ 3 lớp. Không nới điều kiện tự động để tránh đưa cổ phiếu yếu vào danh sách.")
+    else:
+        show = candidates[["Hạng thiết lập", "Mã", "Giá", "Điểm thiết lập",
+                           "Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá",
+                           "VCP Score", "Signal Stability", "Relative Strength 60P",
+                           "Khoảng cách đỉnh 60P", "GTGD TB 20P"]].copy()
+        show["Giá"] = show["Giá"].map(lambda x: f"{x:,.0f}")
+        show["GTGD TB 20P"] = show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
+        show["Relative Strength 60P"] = show["Relative Strength 60P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+        show["Khoảng cách đỉnh 60P"] = show["Khoảng cách đỉnh 60P"].map(lambda x: f"{x:.1%}")
+        st.dataframe(show, use_container_width=True, hide_index=True)
+        st.download_button("Tải danh sách đạt chuẩn CSV", candidates.to_csv(index=False).encode("utf-8-sig"),
+                           "vns_quant_candidates.csv", "text/csv")
 with tab2:
     st.markdown("""
-    **VNS Quant - mô hình định lượng đa nhân tố**
+    **Bộ lọc 3 lớp tìm cổ phiếu có tiềm năng tăng mạnh**
 
-    Mô hình tham khảo tư duy nghiên cứu định lượng: kết hợp nhiều tín hiệu thống kê, xếp hạng tương đối, kiểm định cuốn chiếu và cập nhật giả thuyết theo dữ liệu. Đây không phải công thức nội bộ của Renaissance Technologies.
+    **Lớp 1 — Xu hướng khỏe:** giá trên MA50; MA50 trên MA100 và đang đi lên; sức mạnh tương đối 60 phiên so với VN-Index dương; giá trị giao dịch bình quân 20 phiên tối thiểu 1 tỷ đồng.
 
-    **1. Momentum (25%):** sức mạnh tương đối so với VN-Index 60/120 phiên và lợi suất điều chỉnh theo biến động.
+    **Lớp 2 — Nền tích lũy:** VCP định lượng 60 phiên từ 45/100; độ ổn định tín hiệu từ 45/100; khối lượng 20 phiên gần nhất không cao hơn 1,15 lần 40 phiên trước.
 
-    **2. Mean Reversion (20%):** mức giảm ngắn hạn so với biến động 20/60 phiên, dùng để tìm khả năng hồi quy về trung bình. Điểm cao không đồng nghĩa chắc chắn sẽ hồi phục.
+    **Lớp 3 — Sẵn sàng bứt phá:** giá trên MA20; cách đỉnh 60 phiên không quá 10%; sức mạnh tương đối 20 phiên dương.
 
-    **3. Statistical Pattern (20%):** điểm co hẹp VCP 60 phiên, độ ổn định tín hiệu và xu hướng co hẹp khối lượng.
+    **Xếp hạng:** chỉ sau khi vượt đủ ba lớp, cổ phiếu mới được xếp theo Điểm thiết lập (RS60 30%, VCP 30%, ổn định 20%, gần đỉnh 10%, thanh khoản 10%). Điểm không thể bù cho điều kiện bị trượt.
 
-    **4. Volume & Liquidity (15%):** giá trị giao dịch bình quân 20 phiên và trạng thái khối lượng ở mức vừa phải. Thanh khoản thấp sẽ làm giảm điểm.
-
-    **5. Risk & Stability (20%):** biến động 20/60 phiên và drawdown lớn nhất trong 60 phiên. Biến động thấp hơn và drawdown nông hơn được chấm điểm cao hơn.
-
-    **Quant Score = 25% Momentum + 20% Mean Reversion + 20% Statistical Pattern + 15% Volume & Liquidity + 20% Risk & Stability.** Điểm các nhân tố là thứ hạng tương đối trong số mã có dữ liệu, không phải xác suất sinh lời. Top 20 chỉ đơn thuần là 20 mã điểm cao nhất.
-
-    **Kiểm định:** mô hình cần được đánh giá ngoài mẫu, có tính phí, trượt giá, giới hạn thanh khoản và tránh nhìn trước dữ liệu. Rổ mã cố định hiện tại có survivorship bias; kết quả backtest chưa đủ để kết luận mô hình có lợi thế thực sự.
-    """)
+    Không ép đủ 20 mã. Nếu không có cổ phiếu đạt chuẩn, danh sách để trống. Các ngưỡng là phiên bản thử nghiệm cần đánh giá qua dữ liệu ngoài mẫu; VCP là đại diện định lượng, không phải nhận diện mẫu hình bằng mắt.    """)
     st.write(f"Mã tải thành công: {len(price_map)}/{len(UNIVERSE)}")
     if failed:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
