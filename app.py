@@ -128,6 +128,106 @@ def score_cross_section(data):
     )
     return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
+
+def run_walk_forward(price_map, max_positions=10, cost_bps=15):
+    """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
+    close_panel = pd.concat(
+        {sym: frame["Close"].astype(float) for sym, frame in price_map.items()},
+        axis=1
+    ).sort_index()
+    dates = close_panel.index
+    lookback, holding = 120, 20
+    rows, previous_weights = [], {}
+    cost_rate = float(cost_bps) / 10000.0
+
+    for i in range(lookback, len(dates) - holding, holding):
+        date, exit_date = dates[i], dates[i + holding]
+        records = []
+        for sym, frame in price_map.items():
+            hist = frame.loc[frame.index <= date].tail(160)
+            feature = make_features(sym, hist)
+            if feature is not None:
+                records.append(feature)
+        if not records:
+            continue
+
+        ranked = score_cross_section(pd.DataFrame(records))
+        selected = ranked[
+            (ranked["Quant Score"] > 0) & ranked["Trên SMA50"]
+        ].head(max_positions).copy()
+
+        current_weights = {}
+        if not selected.empty:
+            inv_vol = 1 / selected["Volatility 20P"].replace(0, np.nan)
+            inv_vol = inv_vol.replace([np.inf, -np.inf], np.nan)
+            if inv_vol.notna().any() and inv_vol.sum() > 0:
+                weights = (inv_vol / inv_vol.sum()).fillna(0)
+                current_weights = dict(zip(selected["Mã"], weights))
+
+        # Cost uses one-way traded notional, including moves into/out of cash.
+        all_symbols = set(previous_weights) | set(current_weights)
+        traded = sum(abs(current_weights.get(x, 0.0) - previous_weights.get(x, 0.0))
+                     for x in all_symbols) / 2.0
+        transaction_cost = traded * cost_rate
+
+        period_returns = []
+        for sym, weight in current_weights.items():
+            if weight <= 0 or sym not in close_panel.columns:
+                continue
+            p0, p1 = close_panel.at[date, sym], close_panel.at[exit_date, sym]
+            if pd.notna(p0) and pd.notna(p1) and p0 > 0:
+                period_returns.append((weight, p1 / p0 - 1))
+        invested_weight = sum(w for w, _ in period_returns)
+        strategy_return = (
+            sum(w * ret for w, ret in period_returns) -
+            transaction_cost
+        )
+        # Equal-weight all available universe names is a simple reference, not VN-Index.
+        base = close_panel.loc[date]
+        future = close_panel.loc[exit_date]
+        valid = base.notna() & future.notna() & (base > 0)
+        benchmark_return = (future[valid] / base[valid] - 1).mean() if valid.any() else np.nan
+
+        rows.append({
+            "Ngày tái cân bằng": date,
+            "Ngày kết thúc": exit_date,
+            "Số mã nắm giữ": len(period_returns),
+            "Tỷ trọng đầu tư": invested_weight,
+            "Lợi suất chiến lược": strategy_return,
+            "Lợi suất rổ đều trọng số": benchmark_return,
+            "Chi phí ước tính": transaction_cost,
+            "Số mã chọn": ", ".join(current_weights.keys())
+        })
+        previous_weights = current_weights
+
+    result = pd.DataFrame(rows)
+    if result.empty:
+        return result
+    result["NAV chiến lược"] = (1 + result["Lợi suất chiến lược"].fillna(0)).cumprod()
+    result["NAV rổ tham chiếu"] = (1 + result["Lợi suất rổ đều trọng số"].fillna(0)).cumprod()
+    return result
+
+
+def performance_stats(returns, periods_per_year=252 / 20):
+    r = pd.to_numeric(returns, errors="coerce").dropna()
+    if len(r) == 0:
+        return {}
+    nav = (1 + r).cumprod()
+    years = len(r) / periods_per_year
+    cagr = nav.iloc[-1] ** (1 / years) - 1 if years > 0 and nav.iloc[-1] > 0 else np.nan
+    drawdown = nav / nav.cummax() - 1
+    vol = r.std(ddof=1) * np.sqrt(periods_per_year) if len(r) > 1 else np.nan
+    sharpe = (r.mean() / r.std(ddof=1) * np.sqrt(periods_per_year)
+              if len(r) > 1 and r.std(ddof=1) > 0 else np.nan)
+    return {
+        "CAGR": cagr,
+        "MaxDD": drawdown.min(),
+        "Volatility": vol,
+        "Sharpe": sharpe,
+        "Win rate": (r > 0).mean(),
+        "Periods": len(r)
+    }
+
 st.info(
     "Nguồn giá: Yahoo Finance (mã .VN), không cần tài khoản chứng khoán. "
     "Điểm hiện tại là điểm nhân tố thống kê tương đối trong rổ, KHÔNG phải xác suất sinh lời. "
@@ -164,7 +264,7 @@ if not eligible.empty:
     eligible["Vốn phân bổ"] = weights * capital
     eligible["Số cổ phiếu ước tính"] = (eligible["Vốn phân bổ"] / eligible["Giá"]).fillna(0).astype(int)
 
-tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp & kiểm định"])
+tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
     st.subheader("20 cổ phiếu có Quant Score cao nhất")
     show = top20[["Hạng", "Mã", "Giá", "Quant Score", "Tín hiệu", "Return 20P", "Return 60P",
@@ -209,3 +309,49 @@ with tab3:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
 
 st.caption("VNS Quant 3.0 • Bản thử nghiệm nghiên cứu • Không tự động đặt lệnh")
+
+
+with tab4:
+    st.subheader("Kiểm định cuốn chiếu 20 phiên")
+    st.caption(
+        "Mỗi lần tái cân bằng, mô hình chỉ dùng dữ liệu có sẵn đến ngày đó để chọn tối đa "
+        "số mã đã thiết lập; sau đó đo lợi suất 20 phiên tiếp theo. Các giai đoạn không chồng lấn."
+    )
+    cost_bps = st.number_input(
+        "Chi phí giao dịch giả định mỗi chiều (điểm cơ bản)",
+        min_value=0, max_value=100, value=15, step=5,
+        help="15 bps = 0,15% trên giá trị giao dịch mỗi chiều; đây là giả định, không phải báo giá phí thực tế."
+    )
+    if st.button("▶️ Chạy walk-forward backtest", type="primary"):
+        bt = run_walk_forward(price_map, max_positions=max_positions, cost_bps=cost_bps)
+        if bt.empty:
+            st.warning("Chưa đủ dữ liệu lịch sử để kiểm định. Cần tối thiểu khoảng 140 phiên.")
+        else:
+            strat = performance_stats(bt["Lợi suất chiến lược"])
+            bench = performance_stats(bt["Lợi suất rổ đều trọng số"])
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("CAGR chiến lược", f"{strat.get('CAGR', np.nan):.1%}" if pd.notna(strat.get("CAGR", np.nan)) else "—")
+            c2.metric("Max drawdown", f"{strat.get('MaxDD', np.nan):.1%}" if pd.notna(strat.get("MaxDD", np.nan)) else "—")
+            c3.metric("Sharpe", f"{strat.get('Sharpe', np.nan):.2f}" if pd.notna(strat.get("Sharpe", np.nan)) else "—")
+            c4.metric("Số kỳ kiểm định", f"{strat.get('Periods', 0):.0f}")
+            b1, b2, b3 = st.columns(3)
+            b1.metric("CAGR rổ đều trọng số", f"{bench.get('CAGR', np.nan):.1%}" if pd.notna(bench.get("CAGR", np.nan)) else "—")
+            b2.metric("Tỷ lệ kỳ dương", f"{strat.get('Win rate', np.nan):.1%}" if pd.notna(strat.get("Win rate", np.nan)) else "—")
+            b3.metric("Biến động năm hóa", f"{strat.get('Volatility', np.nan):.1%}" if pd.notna(strat.get("Volatility", np.nan)) else "—")
+            chart = bt.set_index("Ngày kết thúc")[["NAV chiến lược", "NAV rổ tham chiếu"]]
+            st.line_chart(chart, use_container_width=True)
+            st.dataframe(bt, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Tải kết quả backtest CSV",
+                bt.to_csv(index=False).encode("utf-8-sig"),
+                "vns_quant_walk_forward.csv", "text/csv"
+            )
+            st.caption(
+                "Lưu ý: kết quả chỉ là kiểm định sơ bộ trên dữ liệu Yahoo Finance hiện có; "
+                "rổ mã cố định hiện tại có survivorship bias, chưa có dữ liệu point-in-time, "
+                "chưa mô phỏng đầy đủ thuế, phí thực tế, trượt giá, thanh khoản và giới hạn giá. "
+                "Rổ đều trọng số chỉ là mốc tham chiếu nội bộ, không phải VN-Index. "
+                "Không dùng kết quả này làm cam kết hoặc tín hiệu mua bán."
+            )
+    else:
+        st.info("Nhấn nút để chạy kiểm định trên dữ liệu lịch sử đang tải. Backtest chỉ chạy khi anh chủ động yêu cầu.")
