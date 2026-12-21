@@ -7,16 +7,21 @@ from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="VNS Quant 3.0", page_icon="📈", layout="wide")
 
-# Rổ VN30 HOSE tham chiếu danh sách công bố/ghi nhận gần nhất 16-18/12/2026.
-# Cần rà soát lại tại mỗi kỳ cơ cấu chỉ số.
+# Rổ nghiên cứu mở rộng gồm cổ phiếu vốn hóa lớn và vừa; không giới hạn trong VN30.
+# Thành phần là danh sách theo dõi tham chiếu, cần rà soát định kỳ về niêm yết, thanh khoản và dữ liệu.
 UNIVERSE = [
+    # Nhóm vốn hóa lớn và thanh khoản cao
     "VIC", "VHM", "VCB", "CTG", "BID", "MBB", "GAS", "HPG", "VPL", "VPB",
     "MCH", "TCB", "STB", "ACB", "GVR", "BSR", "VNM", "MWG", "LPB", "VJC",
-    "HDB", "MSN", "FPT", "TCX", "SAB", "SHB", "SSI", "SSB", "VRE", "VIB"
+    "HDB", "MSN", "FPT", "TCX", "SAB", "SHB", "SSI", "SSB", "VRE", "VIB",
+    # Bổ sung nhóm vốn hóa vừa, đa ngành; vẫn cần kiểm tra thanh khoản/dữ liệu
+    "DGC", "DPM", "DCM", "PHR", "DPR", "KDH", "NLG", "DXG", "KBC", "SZC",
+    "VCI", "HCM", "VND", "FTS", "BMP", "DGW", "PNJ", "FRT", "PET", "GMD",
+    "HAH", "ANV", "VHC", "FMC", "PC1", "REE", "POW", "HDG", "CTD", "HHV"
 ]
 
 st.title("📈 VNS Quant 3.0")
-st.caption("Statistical Quant prototype • 30 mã HOSE vốn hóa lớn • Top 20 • kỳ vọng nắm giữ 20–60 phiên")
+st.caption("Statistical Quant prototype • 60 mã vốn hóa lớn và vừa • Top 20 • kỳ vọng nắm giữ 20–60 phiên")
 
 with st.sidebar:
     st.header("Thiết lập danh mục")
@@ -258,13 +263,14 @@ def performance_stats(returns, periods_per_year=252 / 20):
 
 st.info(
     "Nguồn giá: Yahoo Finance (mã .VN), không cần tài khoản chứng khoán. "
+    "Rổ nghiên cứu gồm cả cổ phiếu vốn hóa vừa; không đặt ngưỡng vốn hóa tối thiểu. "
     "Điểm hiện tại là điểm nhân tố thống kê tương đối trong rổ, KHÔNG phải xác suất sinh lời. "
-    "Phiên bản này chưa tích hợp mô hình ML đã kiểm định hoặc backtest walk-forward."
+    "Backtest hiện có chỉ là kiểm định sơ bộ, chưa phải xác nhận hiệu quả đầu tư."
 )
 
 m1, m2, m3 = st.columns(3)
 m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
-m2.metric("Rổ đầu vào", "30 mã HOSE")
+m2.metric("Rổ đầu vào", "60 mã lớn và vừa")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
 
 if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
@@ -282,7 +288,7 @@ rank = score_cross_section(pd.DataFrame(records))
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/30 mã • Cache 30 phút")
+st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
 top20 = rank.sort_values("Quant Score", ascending=False).head(20).copy()
 eligible = candidates.head(max_positions).copy()
@@ -351,7 +357,7 @@ with tab3:
 
     **Lưu ý kiểm định:** bộ lọc được áp dụng trong backtest cuốn chiếu, nhưng vẫn cần dữ liệu point-in-time, kiểm tra survivorship/look-ahead bias và mô phỏng đầy đủ phí, thuế, trượt giá trước khi đánh giá hiệu quả thực tế.
     """)
-    st.write(f"Mã tải thành công: {len(price_map)}/30")
+    st.write(f"Mã tải thành công: {len(price_map)}/{len(UNIVERSE)}")
     st.write(f"Mã đạt bộ lọc hai tầng hiện tại: {len(candidates)}")
     if failed:
         st.write("Mã thiếu dữ liệu: " + ", ".join(failed))
