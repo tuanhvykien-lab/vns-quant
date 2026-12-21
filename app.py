@@ -7,21 +7,36 @@ from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="VNS Quant 4.0", page_icon="📈", layout="wide")
 
-# Rổ nghiên cứu mở rộng gồm cổ phiếu vốn hóa lớn và vừa; không giới hạn trong VN30.
-# Thành phần là danh sách theo dõi tham chiếu, cần rà soát định kỳ về niêm yết, thanh khoản và dữ liệu.
-UNIVERSE = [
-    # Nhóm vốn hóa lớn và thanh khoản cao
-    "VIC", "VHM", "VCB", "CTG", "BID", "MBB", "GAS", "HPG", "VPL", "VPB",
-    "MCH", "TCB", "STB", "ACB", "GVR", "BSR", "VNM", "MWG", "LPB", "VJC",
-    "HDB", "MSN", "FPT", "TCX", "SAB", "SHB", "SSI", "SSB", "VRE", "VIB",
-    # Bổ sung nhóm vốn hóa vừa, đa ngành; vẫn cần kiểm tra thanh khoản/dữ liệu
-    "DGC", "DPM", "DCM", "PHR", "DPR", "KDH", "NLG", "DXG", "KBC", "SZC",
-    "VCI", "HCM", "VND", "FTS", "BMP", "DGW", "PNJ", "FRT", "PET", "GMD",
-    "HAH", "ANV", "VHC", "FMC", "PC1", "REE", "POW", "HDG", "CTD", "HHV"
-]
+# Dynamic market-wide stock universe from KBS public market endpoint.
+import requests
+
+@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+def load_market_universe():
+    symbols=set()
+    errors=[]
+    for exchange in ["HOSE","HNX","UPCOM"]:
+        url=f"https://kbbuddywts.kbsec.com.vn/iis-server/investment/index/{exchange}/stocks"
+        try:
+            response=requests.get(url,headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"},timeout=15)
+            response.raise_for_status()
+            payload=response.json()
+            found=payload if isinstance(payload,list) else payload.get("stocks",payload.get("data",payload.get("symbols",[]))) if isinstance(payload,dict) else []
+            for item in found:
+                code=(item.get("sb") or item.get("symbol") or item.get("code")) if isinstance(item,dict) else item
+                if isinstance(code,str):
+                    code=code.strip().upper()
+                    if len(code)==3 and code.isalpha():
+                        symbols.add(code)
+            if not found:
+                errors.append(exchange)
+        except Exception:
+            errors.append(exchange)
+    return sorted(symbols),errors
+
+UNIVERSE, universe_errors=load_market_universe()
 
 st.title("📈 VNS Quant 4.0")
-st.caption("Growth Stock Screen • 60 mã theo dõi • bộ lọc xu hướng, tích lũy và bứt phá")
+st.caption("Growth Stock Screen • HOSE + HNX + UPCoM • lọc thanh khoản toàn thị trường")
 
 with st.sidebar:
     st.header("Thiết lập danh mục")
@@ -38,7 +53,7 @@ def load_prices(symbols):
     frames, failed = {}, []
     # Chia 60 mã thành 3 lô lớn hơn để giảm số lần gọi Yahoo Finance.
     # Timeout ngắn để ứng dụng không bị treo quá lâu khi nguồn phản hồi chậm.
-    batch_size = 20
+    batch_size = 40
     for start in range(0, len(symbols), batch_size):
         batch = symbols[start:start + batch_size]
         tickers = [f"{s}.VN" for s in batch]
@@ -278,7 +293,7 @@ def select_setup_candidates(data):
         (df["SMA50"] > df["SMA100"]) &
         (df["SMA50"] > df["SMA50 20P trước"]) &
         (df["Relative Strength 60P"] > 0) &
-        (df["GTGD TB 20P"] >= 1_000_000_000)
+        (df["GTGD TB 20P"] >= 5_000_000_000)
     )
 
     # Layer 2 — nền tích lũy: biên độ đã co hẹp, khối lượng không phình bất thường.
@@ -414,15 +429,15 @@ def performance_stats(returns, periods_per_year=252 / 20):
     }
 
 st.info(
-    "Nguồn giá: Yahoo Finance (mã .VN), không cần tài khoản chứng khoán. "
-    "Rổ nghiên cứu gồm cả cổ phiếu vốn hóa vừa; không đặt ngưỡng vốn hóa tối thiểu. "
-    "Danh sách chỉ gồm mã vượt đủ 3 lớp; không ép đủ số lượng. "
+    "Nguồn danh sách: API KBS (HOSE, HNX, UPCoM); nguồn giá: Yahoo Finance (.VN). "
+    "Bộ lọc thanh khoản: giá trị giao dịch bình quân 20 phiên tối thiểu 5 tỷ đồng/ngày. "
+    "Giá trị giao dịch ước tính bằng giá đóng cửa × khối lượng từ nguồn giá. "
     "Bộ lọc và backtest là công cụ nghiên cứu, chưa xác nhận hiệu quả đầu tư."
 )
 
 m1, m2, m3 = st.columns(3)
 m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
-m2.metric("Rổ đầu vào", "60 mã lớn và vừa")
+m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
 
 if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
@@ -496,15 +511,21 @@ def load_market_index():
     return pd.DataFrame()
 
 
-with st.status("Đang tải dữ liệu giá cho 60 mã…", expanded=False) as load_status:
+if len(UNIVERSE) == 0:
+    st.error("Không lấy được danh sách cổ phiếu từ API KBS. Hệ thống dừng để tránh hiển thị nhầm rổ 60 mã cũ.")
+    st.stop()
+
+with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE, HNX và UPCoM…", expanded=False) as load_status:
     price_map, failed = load_prices(tuple(UNIVERSE))
     load_status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã. Đang kiểm tra VN-Index…")
     market_frame = load_market_index()
     load_status.update(label=f"Hoàn tất tải dữ liệu: {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
 records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame, market_frame)) is not None]
+# Exclude stocks with 20-session average traded value below VND 5 billion/day.
+records = [x for x in records if pd.notna(x.get("GTGD TB 20P")) and x["GTGD TB 20P"] >= 5_000_000_000]
 if not records:
-    st.error("Chưa tải được dữ liệu. Nguồn Yahoo Finance có thể giới hạn truy cập hoặc thiếu dữ liệu cho các mã.")
+    st.error("Không có mã nào đủ dữ liệu và đạt thanh khoản tối thiểu 5 tỷ đồng/ngày. Kiểm tra nguồn dữ liệu hoặc ngày giao dịch.")
     st.stop()
 
 rank = score_cross_section(pd.DataFrame(records))
@@ -541,7 +562,7 @@ else:
 st.caption(f"Trạng thái VN-Index: {market_regime}")
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Còn {len(rank)} mã sau lọc thanh khoản ≥ 5 tỷ/ngày • Cache 30 phút")
 
 # Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
 candidates = select_setup_candidates(rank)
