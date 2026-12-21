@@ -568,7 +568,23 @@ st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len
 candidates = select_setup_candidates(rank)
 candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
 
-tab1, tab2, tab3 = st.tabs(["🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
+tab0, tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
+with tab0:
+    st.subheader("Top 20 cổ phiếu có Quant Score cao nhất toàn thị trường")
+    st.caption("Xếp hạng sau khi đã loại cổ phiếu có GTGD bình quân 20 phiên dưới 5 tỷ đồng/ngày.")
+    top20 = rank.head(20).copy()
+    if top20.empty:
+        st.warning("Chưa có cổ phiếu đủ dữ liệu và thanh khoản.")
+    else:
+        top_show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu",
+                          "Đánh giá Volatility", "Đánh giá sức mạnh 20P",
+                          "Đánh giá sức mạnh 60P", "GTGD TB 20P", "VCP"]].copy()
+        top_show["Giá"] = top_show["Giá"].map(lambda x: f"{x:,.0f}")
+        top_show["GTGD TB 20P"] = top_show["GTGD TB 20P"].map(lambda x: f"{x:,.0f}")
+        st.dataframe(top_show, use_container_width=True, hide_index=True)
+        st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
+                           "vns_quant_top20.csv", "text/csv")
+
 with tab1:
     st.subheader("Cổ phiếu có nền tích lũy và tiềm năng bứt phá")
     st.caption(f"Trạng thái thị trường: {market_regime}")
