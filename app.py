@@ -21,7 +21,7 @@ UNIVERSE = [
 ]
 
 st.title("📈 VNS Quant 4.0")
-st.caption("Statistical Quant prototype • 60 mã vốn hóa lớn và vừa • Top 20 • kỳ vọng nắm giữ 20–60 phiên")
+st.caption("Growth Stock Screen • 60 mã theo dõi • bộ lọc xu hướng, tích lũy và bứt phá")
 
 with st.sidebar:
     st.header("Thiết lập danh mục")
@@ -416,8 +416,8 @@ def performance_stats(returns, periods_per_year=252 / 20):
 st.info(
     "Nguồn giá: Yahoo Finance (mã .VN), không cần tài khoản chứng khoán. "
     "Rổ nghiên cứu gồm cả cổ phiếu vốn hóa vừa; không đặt ngưỡng vốn hóa tối thiểu. "
-    "Điểm hiện tại là điểm nhân tố thống kê tương đối trong rổ, KHÔNG phải xác suất sinh lời. "
-    "Backtest hiện có chỉ là kiểm định sơ bộ, chưa phải xác nhận hiệu quả đầu tư."
+    "Danh sách chỉ gồm mã vượt đủ 3 lớp; không ép đủ số lượng. "
+    "Bộ lọc và backtest là công cụ nghiên cứu, chưa xác nhận hiệu quả đầu tư."
 )
 
 m1, m2, m3 = st.columns(3)
@@ -546,7 +546,6 @@ st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • T�
 # Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
 candidates = select_setup_candidates(rank)
 candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
-layer1_count = int((rank["Lớp 1 - Xu hướng"] == "Đạt").sum()) if "Lớp 1 - Xu hướng" in rank else 0
 
 tab1, tab2, tab3 = st.tabs(["🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
