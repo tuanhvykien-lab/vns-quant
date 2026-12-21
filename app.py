@@ -446,20 +446,6 @@ latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất trong tập mã: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Cache 30 phút")
 
 top20 = rank[rank["Trên SMA50"]].sort_values("Quant Score", ascending=False).head(20).copy()
-# Portfolio is selected only from Top 20, while retaining the two-stage risk filters.
-eligible = candidates[candidates["Mã"].isin(top20["Mã"])].head(max_positions).copy()
-if not eligible.empty:
-    inv_vol = 1 / eligible["Volatility 20P"].replace(0, np.nan)
-    weights = (inv_vol / inv_vol.sum()).fillna(1 / len(eligible))
-    eligible["Tỷ trọng mô phỏng"] = weights
-    eligible["Vốn phân bổ"] = weights * capital
-    eligible["Số cổ phiếu ước tính"] = (eligible["Vốn phân bổ"] / eligible["Giá"]).fillna(0).astype(int)
-    # ATR-based illustrative levels: entry reference = latest close; stop = 2 ATR below; target = 3 ATR above.
-    eligible["Giá mua tham khảo"] = eligible["Giá"]
-    eligible["Giá cắt lỗ tham khảo"] = eligible["Giá"] - 2 * eligible["ATR14"]
-    eligible["Giá chốt lời tham khảo"] = eligible["Giá"] + 3 * eligible["ATR14"]
-
-tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
     st.subheader("Top 20 theo Quant Score")
     st.caption(f"Trạng thái thị trường: {market_regime}")
@@ -485,22 +471,6 @@ with tab1:
                            "vns_quant_filtered.csv", "text/csv")
     st.download_button("Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
                        "vns_quant_top20.csv", "text/csv")
-with tab2:
-    st.subheader("Danh mục mô phỏng tối đa 10 mã")
-    st.caption("Danh mục chỉ chọn tối đa 10 mã từ Top 20 Quant, đồng thời phải đạt bộ lọc: Quant Score ≥ 20, Return 20P dương, giá trên MA20 và MA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng.")
-    if eligible.empty:
-        st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
-    else:
-        view = eligible[["Mã", "Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo",
-                         "Giá chốt lời tham khảo", "ATR14", "Quant Score", "VCP",
-                         "Tỷ trọng mô phỏng", "Vốn phân bổ", "Số cổ phiếu ước tính"]].copy()
-        view["Tỷ trọng mô phỏng"] = view["Tỷ trọng mô phỏng"].map(lambda x: f"{x:.1%}")
-        for col in ["Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo", "Giá chốt lời tham khảo", "ATR14", "Vốn phân bổ"]:
-            view[col] = view[col].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-        st.dataframe(view, use_container_width=True, hide_index=True)
-        st.metric("Tổng vốn phân bổ", f"{eligible['Vốn phân bổ'].sum():,.0f} đ")
-        st.metric("Tiền mặt còn lại", f"{capital - eligible['Vốn phân bổ'].sum():,.0f} đ")
-    st.caption("Cách tính mức giá tham khảo ATR(14): giá mua tham chiếu = giá đóng cửa mới nhất; cắt lỗ = giá mua − 2×ATR; chốt lời = giá mua + 3×ATR. Đây là mức mô phỏng theo biến động lịch sử, không phải khuyến nghị hay lệnh giao dịch. Chưa tính phí, thuế, trượt giá, lô giao dịch, biên độ, room và giới hạn thanh khoản.")
 with tab3:
     st.markdown("""
     **Sáu nhóm nhân tố cốt lõi VNS Quant 4.0**
@@ -530,7 +500,7 @@ with tab3:
 st.caption("VNS Quant 4.0 • Bản thử nghiệm nghiên cứu • Không tự động đặt lệnh")
 
 
-with tab4:
+with tab3:
     st.subheader("Kiểm định cuốn chiếu 20 phiên")
     st.caption(
         "Mỗi lần tái cân bằng, mô hình chỉ dùng dữ liệu có sẵn đến ngày đó để chọn tối đa "
