@@ -323,7 +323,6 @@ m1, m2, m3 = st.columns(3)
 m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
 m2.metric("Rổ đầu vào", "60 mã lớn và vừa")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
-st.caption(f"Trạng thái VN-Index: {market_regime} • Relative Strength so với VN-Index")
 
 if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
     load_prices.clear()
@@ -366,6 +365,7 @@ if market_frame is not None and not market_frame.empty:
                            else "Trung tính"))
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
+st.caption(f"Trạng thái VN-Index: {market_regime} • Relative Strength so với VN-Index")
 rank.insert(0, "Hạng Quant", np.arange(1, len(rank) + 1))
 rank, candidates = apply_two_stage_selection(rank)
 latest = pd.to_datetime(rank["Ngày dữ liệu"]).max()
