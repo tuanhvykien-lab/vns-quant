@@ -354,6 +354,44 @@ def select_setup_candidates(data):
     ).reset_index(drop=True)
 
 
+def add_psca_assessment(data, market_regime):
+    """PSCA overlay: descriptive price, structure, context and action assessment."""
+    df = data.copy()
+    price_good = (df["Giá"] > df["SMA20"]) & (df["Giá"] > df["SMA50"])
+    price_mixed = df["Giá"] > df["SMA50"]
+    structure_good = (
+        (df["SMA50"] > df["SMA100"]) &
+        (df["SMA50"] > df["SMA50 20P trước"])
+    )
+    structure_mixed = df["SMA50"] > df["SMA50 20P trước"]
+    rs_positive = df["Relative Strength 60P"] > 0
+    context_positive = (market_regime == "Tích cực") & rs_positive
+    context_neutral = (market_regime == "Trung tính") & rs_positive
+    breakout = (
+        (df["Giá"] > df["Đỉnh 20P trước"]) &
+        (df["KL breakout"] >= 1.5) &
+        structure_good & context_positive
+    )
+    df["PSCA - Price"] = np.select(
+        [price_good, price_mixed], ["Tốt", "Trung bình"], default="Yếu"
+    )
+    df["PSCA - Structure"] = np.where(
+        structure_good, "Tốt",
+        np.where(structure_mixed, "Trung bình", "Yếu")
+    )
+    df["PSCA - Context"] = np.where(
+        context_positive, "Thuận lợi",
+        np.where(context_neutral, "Trung tính", "Bất lợi")
+    )
+    df["PSCA - Action"] = np.select(
+        [breakout, price_good & structure_good & (context_positive | context_neutral),
+         price_mixed & rs_positive],
+        ["Breakout xác nhận", "Chờ điểm mua", "Theo dõi"],
+        default="Đứng ngoài"
+    )
+    return df
+
+
 def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
     close_panel = pd.concat(
@@ -585,6 +623,8 @@ if market_frame is not None and not market_frame.empty:
                            else "Trung tính"))
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
+rank_all = add_psca_assessment(rank_all, market_regime)
+rank = add_psca_assessment(rank, market_regime)
 rs_available = int(rank["Relative Strength 20P"].notna().sum())
 rs60_available = int(rank["Relative Strength 60P"].notna().sum())
 if market_frame is None or market_frame.empty or rs_available == 0:
@@ -609,6 +649,7 @@ with tab0:
         st.warning("Chưa có cổ phiếu đủ dữ liệu và thanh khoản.")
     else:
         top_show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu",
+                          "PSCA - Price", "PSCA - Structure", "PSCA - Context", "PSCA - Action",
                           "Đánh giá Volatility", "Đánh giá sức mạnh 20P",
                           "Đánh giá sức mạnh 60P", "GTGD TB 20P", "VCP"]].copy()
         top_show["Giá"] = top_show["Giá"].map(lambda x: f"{x:,.0f}")
@@ -626,6 +667,7 @@ with tab1:
         st.warning("Hiện chưa có mã nào đạt đủ 3 lớp. Không nới điều kiện tự động để tránh đưa cổ phiếu yếu vào danh sách.")
     else:
         show = candidates[["Hạng thiết lập", "Mã", "Giá", "Điểm thiết lập",
+                           "PSCA - Price", "PSCA - Structure", "PSCA - Context", "PSCA - Action",
                            "Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá",
                            "VCP Score", "Signal Stability", "Relative Strength 60P",
                            "Khoảng cách đỉnh 60P", "GTGD TB 20P"]].copy()
@@ -638,6 +680,15 @@ with tab1:
                            "vns_quant_candidates.csv", "text/csv")
 with tab2:
     st.markdown("""
+    **PSCA — đánh giá bốn lớp trước khi ra quyết định**
+
+    - **Price:** vị trí giá so với MA20 và MA50.
+    - **Structure:** MA50 so với MA100 và độ dốc MA50; đây là đại diện định lượng cho cấu trúc xu hướng, chưa phải nhận diện đầy đủ HH/HL bằng pivot.
+    - **Context:** kết hợp trạng thái VN-Index với RS 60 phiên của cổ phiếu.
+    - **Action:** breakout chỉ được xác nhận khi giá vượt đỉnh 20 phiên trước, khối lượng phiên hiện tại ít nhất 1,5 lần bình quân 20 phiên, cấu trúc tốt và bối cảnh thị trường thuận lợi. Các trạng thái còn lại là chờ điểm mua, theo dõi hoặc đứng ngoài.
+
+    **Cách dùng:** Quant Score xếp hạng toàn thị trường; VCP kiểm tra nền co hẹp; PSCA hiển thị bối cảnh và hành động. PSCA ở phiên bản này là lớp đánh giá bổ sung, chưa dùng để loại mã khỏi Top 20 hoặc thay thế kiểm định walk-forward. "Breakout xác nhận" là tín hiệu sàng lọc, không phải lệnh mua tự động.
+
     **Bộ lọc 3 lớp tìm cổ phiếu có tiềm năng tăng mạnh**
 
     **Lớp 1 — Xu hướng khỏe:** giá trên MA50; MA50 trên MA100 và đang đi lên; sức mạnh tương đối 60 phiên so với VN-Index dương; giá trị giao dịch bình quân 20 phiên tối thiểu 5 tỷ đồng.
