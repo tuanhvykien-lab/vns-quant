@@ -332,7 +332,7 @@ tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô ph�
 with tab1:
     st.subheader("Top 20 theo Quant Score")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
-    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "VCP Score", "VCP", "Tín hiệu", "Return 20P", "Return 60P",
+    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "VCP", "Tín hiệu", "Return 20P", "Return 60P",
                   "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
     for col in ["Return 20P", "Return 60P", "Volatility 20P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
@@ -344,7 +344,7 @@ with tab1:
         st.warning("Hiện chưa có mã nào đạt bộ lọc ứng viên. Kiểm tra ngày dữ liệu và các chỉ báo trước khi thay đổi thêm tiêu chí.")
     else:
         st.dataframe(
-            candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "VCP Score", "VCP", "Điểm hiệu quả rủi ro",
+            candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "VCP", "Điểm hiệu quả rủi ro",
                         "Tín hiệu", "Return 20P", "Return 60P", "Volatility 20P", "Trên SMA50"]],
             use_container_width=True, hide_index=True
         )
@@ -360,7 +360,7 @@ with tab2:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
         view = eligible[["Mã", "Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo",
-                         "Giá chốt lời tham khảo", "ATR14", "Quant Score", "VCP Score", "VCP",
+                         "Giá chốt lời tham khảo", "ATR14", "Quant Score", "VCP",
                          "Tỷ trọng mô phỏng", "Vốn phân bổ", "Số cổ phiếu ước tính"]].copy()
         view["Tỷ trọng mô phỏng"] = view["Tỷ trọng mô phỏng"].map(lambda x: f"{x:.1%}")
         for col in ["Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo", "Giá chốt lời tham khảo", "ATR14", "Vốn phân bổ"]:
