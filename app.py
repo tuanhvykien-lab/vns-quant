@@ -106,6 +106,21 @@ def make_features(symbol, frame):
     avg_value20 = (c * v).rolling(20).mean().iloc[-1]
     avg_value60 = (c * v).rolling(60).mean().iloc[-1]
     volume_ratio = v.tail(5).mean() / max(v.tail(20).mean(), 1)
+
+    # Approximate VCP: three contracting 15-session ranges, volume dry-up, price near 20-session high.
+    ranges = []
+    for end in [len(frame) - 30, len(frame) - 15, len(frame)]:
+        seg = frame.iloc[end - 15:end]
+        seg_close = seg["Close"].astype(float).mean()
+        ranges.append((seg["High"].astype(float).max() - seg["Low"].astype(float).min()) / max(seg_close, 1))
+    contraction_points = (25 if ranges[0] > ranges[1] else 0) + (25 if ranges[1] > ranges[2] else 0)
+    vol_dry_ratio = v.tail(10).mean() / max(v.iloc[-20:-10].mean(), 1)
+    volume_points = float(np.clip((1.2 - vol_dry_ratio) / 0.6, 0, 1) * 25)
+    high20 = frame["High"].astype(float).tail(20).max()
+    distance_from_high = max(high20 - c.iloc[-1], 0) / max(high20, 1)
+    proximity_points = float(np.clip((0.10 - distance_from_high) / 0.07, 0, 1) * 25)
+    vcp_score = contraction_points + volume_points + proximity_points
+    vcp_label = "Tốt" if vcp_score >= 70 else ("Theo dõi" if vcp_score >= 50 else "Chưa rõ")
     return {
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
         "Return 5P": ret5, "Return 20P": ret20, "Return 60P": ret60,
@@ -113,6 +128,9 @@ def make_features(symbol, frame):
         "Volatility 20P": vol20, "Volatility 60P": vol60,
         "GTGD TB 20P": avg_value20, "GTGD TB 60P": avg_value60,
         "Volume ratio": volume_ratio,
+        "VCP Score": vcp_score, "VCP": vcp_label,
+        "VCP Co hẹp 1": ranges[0], "VCP Co hẹp 2": ranges[1], "VCP Co hẹp 3": ranges[2],
+        "VCP Tỷ lệ KL": vol_dry_ratio,
         "Trên SMA50": bool(c.iloc[-1] > sma50),
         "Trên SMA100": bool(c.iloc[-1] > sma100),
     }
@@ -163,8 +181,8 @@ def apply_two_stage_selection(data, min_quant_score=20):
     ).replace([np.inf, -np.inf], np.nan)
     candidates = df[df["Đạt bộ lọc"]].copy()
     candidates = candidates.sort_values(
-        ["Ưu tiên tín hiệu", "Điểm hiệu quả rủi ro", "Quant Score"],
-        ascending=[False, False, False]
+        ["Ưu tiên tín hiệu", "VCP Score", "Điểm hiệu quả rủi ro", "Quant Score"],
+        ascending=[False, False, False, False]
     ).reset_index(drop=True)
     candidates.insert(0, "Hạng hiệu quả RR", np.arange(1, len(candidates) + 1))
     return df, candidates
@@ -314,7 +332,7 @@ tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô ph�
 with tab1:
     st.subheader("Top 20 theo Quant Score")
     st.caption("Quant Score xếp hạng tổng hợp; danh sách đạt bộ lọc hai tầng được xếp riêng theo hiệu quả rủi ro.")
-    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "Tín hiệu", "Return 20P", "Return 60P",
+    show = top20[["Hạng Quant", "Mã", "Giá", "Quant Score", "VCP Score", "VCP", "Tín hiệu", "Return 20P", "Return 60P",
                   "Volatility 20P", "GTGD TB 20P", "Trên SMA50"]].copy()
     for col in ["Return 20P", "Return 60P", "Volatility 20P"]:
         show[col] = show[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
@@ -326,7 +344,7 @@ with tab1:
         st.warning("Hiện chưa có mã nào đạt bộ lọc ứng viên. Kiểm tra ngày dữ liệu và các chỉ báo trước khi thay đổi thêm tiêu chí.")
     else:
         st.dataframe(
-            candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "Điểm hiệu quả rủi ro",
+            candidates[["Hạng hiệu quả RR", "Mã", "Quant Score", "VCP Score", "VCP", "Điểm hiệu quả rủi ro",
                         "Tín hiệu", "Return 20P", "Return 60P", "Volatility 20P", "Trên SMA50"]],
             use_container_width=True, hide_index=True
         )
@@ -342,7 +360,7 @@ with tab2:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
         view = eligible[["Mã", "Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo",
-                         "Giá chốt lời tham khảo", "ATR14", "Quant Score",
+                         "Giá chốt lời tham khảo", "ATR14", "Quant Score", "VCP Score", "VCP",
                          "Tỷ trọng mô phỏng", "Vốn phân bổ", "Số cổ phiếu ước tính"]].copy()
         view["Tỷ trọng mô phỏng"] = view["Tỷ trọng mô phỏng"].map(lambda x: f"{x:.1%}")
         for col in ["Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo", "Giá chốt lời tham khảo", "ATR14", "Vốn phân bổ"]:
@@ -366,7 +384,7 @@ with tab3:
     **Bộ lọc hai tầng hiện tại**
     1. Chất lượng: Quant Score từ 20, Return 20P dương, giá trên MA20 và MA50.
     2. Rủi ro: Volatility 20P không vượt phân vị 75% của rổ đang có dữ liệu.
-    3. Xếp hạng: Điểm hiệu quả rủi ro = Quant Score / Volatility 20P; đây chỉ là thước đo xếp hạng tương đối, không phải lợi suất kỳ vọng hay xác suất sinh lời.
+    3. Xếp hạng: ưu tiên tín hiệu tích cực, VCP Score, rồi hiệu quả rủi ro.\n\n     **VCP (bản nhận diện định lượng sơ bộ):** so sánh biên độ High-Low của ba đoạn 15 phiên liên tiếp, độ khô khối lượng 10 phiên gần nhất so với 10 phiên trước và khoảng cách giá tới đỉnh 20 phiên. VCP Score 0–100 chỉ hỗ trợ sàng lọc, không thay thế xác nhận mẫu hình trên biểu đồ và không tự phát lệnh mua.
 
     **Lưu ý kiểm định:** bộ lọc được áp dụng trong backtest cuốn chiếu, nhưng vẫn cần dữ liệu point-in-time, kiểm tra survivorship/look-ahead bias và mô phỏng đầy đủ phí, thuế, trượt giá trước khi đánh giá hiệu quả thực tế.
     """)
