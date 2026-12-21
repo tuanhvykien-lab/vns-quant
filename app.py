@@ -94,6 +94,13 @@ def make_features(symbol, frame):
     sma20 = c.rolling(20).mean().iloc[-1]
     sma50 = c.rolling(50).mean().iloc[-1]
     sma100 = c.rolling(100).mean().iloc[-1]
+    prev_close = c.shift(1)
+    true_range = pd.concat([
+        frame["High"].astype(float) - frame["Low"].astype(float),
+        (frame["High"].astype(float) - prev_close).abs(),
+        (frame["Low"].astype(float) - prev_close).abs()
+    ], axis=1).max(axis=1)
+    atr14 = true_range.rolling(14).mean().iloc[-1]
     vol20 = c.pct_change().rolling(20).std().iloc[-1] * np.sqrt(252)
     vol60 = c.pct_change().rolling(60).std().iloc[-1] * np.sqrt(252)
     avg_value20 = (c * v).rolling(20).mean().iloc[-1]
@@ -102,7 +109,7 @@ def make_features(symbol, frame):
     return {
         "Mã": symbol, "Giá": c.iloc[-1], "Ngày dữ liệu": c.index[-1],
         "Return 5P": ret5, "Return 20P": ret20, "Return 60P": ret60,
-        "SMA20": sma20, "SMA50": sma50, "SMA100": sma100,
+        "SMA20": sma20, "SMA50": sma50, "SMA100": sma100, "ATR14": atr14,
         "Volatility 20P": vol20, "Volatility 60P": vol60,
         "GTGD TB 20P": avg_value20, "GTGD TB 60P": avg_value60,
         "Volume ratio": volume_ratio,
@@ -298,6 +305,10 @@ if not eligible.empty:
     eligible["Tỷ trọng mô phỏng"] = weights
     eligible["Vốn phân bổ"] = weights * capital
     eligible["Số cổ phiếu ước tính"] = (eligible["Vốn phân bổ"] / eligible["Giá"]).fillna(0).astype(int)
+    # ATR-based illustrative levels: entry reference = latest close; stop = 2 ATR below; target = 3 ATR above.
+    eligible["Giá mua tham khảo"] = eligible["Giá"]
+    eligible["Giá cắt lỗ tham khảo"] = eligible["Giá"] - 2 * eligible["ATR14"]
+    eligible["Giá chốt lời tham khảo"] = eligible["Giá"] + 3 * eligible["ATR14"]
 
 tab1, tab2, tab3, tab4 = st.tabs(["🏆 Top 20 Quant", "💼 Danh mục mô phỏng", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
 with tab1:
@@ -326,18 +337,20 @@ with tab1:
                        "vns_quant_top20.csv", "text/csv")
 with tab2:
     st.subheader("Danh mục mô phỏng tối đa 10 mã")
-    st.caption("Bộ lọc ứng viên: Quant Score ≥ 30, Return 20P dương, giá trên MA20 và MA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng; Return 60P là thông tin xác nhận, không còn là điều kiện loại cứng.")
+    st.caption("Bộ lọc ứng viên: Quant Score ≥ 20, Return 20P dương, giá trên MA20 và MA50 và Volatility 20P không vượt phân vị 75% của rổ. Tín hiệu tích cực được ưu tiên khi xếp hạng; Return 60P là thông tin xác nhận, không còn là điều kiện loại cứng.")
     if eligible.empty:
         st.warning("Chưa có mã nào đồng thời nằm trong Top 20, có điểm dương và trên SMA50.")
     else:
-        view = eligible[["Mã", "Giá", "Quant Score", "Tỷ trọng mô phỏng", "Vốn phân bổ", "Số cổ phiếu ước tính"]].copy()
+        view = eligible[["Mã", "Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo",
+                         "Giá chốt lời tham khảo", "ATR14", "Quant Score",
+                         "Tỷ trọng mô phỏng", "Vốn phân bổ", "Số cổ phiếu ước tính"]].copy()
         view["Tỷ trọng mô phỏng"] = view["Tỷ trọng mô phỏng"].map(lambda x: f"{x:.1%}")
-        view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}")
-        view["Vốn phân bổ"] = view["Vốn phân bổ"].map(lambda x: f"{x:,.0f}")
+        for col in ["Giá", "Giá mua tham khảo", "Giá cắt lỗ tham khảo", "Giá chốt lời tham khảo", "ATR14", "Vốn phân bổ"]:
+            view[col] = view[col].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
         st.dataframe(view, use_container_width=True, hide_index=True)
         st.metric("Tổng vốn phân bổ", f"{eligible['Vốn phân bổ'].sum():,.0f} đ")
         st.metric("Tiền mặt còn lại", f"{capital - eligible['Vốn phân bổ'].sum():,.0f} đ")
-    st.caption("Chưa tính phí, thuế, trượt giá, lô giao dịch, biên độ, room và giới hạn thanh khoản khi khớp lệnh.")
+    st.caption("Cách tính mức giá tham khảo ATR(14): giá mua tham chiếu = giá đóng cửa mới nhất; cắt lỗ = giá mua − 2×ATR; chốt lời = giá mua + 3×ATR. Đây là mức mô phỏng theo biến động lịch sử, không phải khuyến nghị hay lệnh giao dịch. Chưa tính phí, thuế, trượt giá, lô giao dịch, biên độ, room và giới hạn thanh khoản.")
 with tab3:
     st.markdown("""
     **Các nhóm nhân tố đang dùng**
@@ -351,7 +364,7 @@ with tab3:
     Điểm được chuẩn hóa tương đối giữa các mã có dữ liệu trong lần chạy; không phải xác suất tăng giá.
 
     **Bộ lọc hai tầng hiện tại**
-    1. Chất lượng: Quant Score từ 30, Return 20P dương, giá trên MA20 và MA50.
+    1. Chất lượng: Quant Score từ 20, Return 20P dương, giá trên MA20 và MA50.
     2. Rủi ro: Volatility 20P không vượt phân vị 75% của rổ đang có dữ liệu.
     3. Xếp hạng: Điểm hiệu quả rủi ro = Quant Score / Volatility 20P; đây chỉ là thước đo xếp hạng tương đối, không phải lợi suất kỳ vọng hay xác suất sinh lời.
 
