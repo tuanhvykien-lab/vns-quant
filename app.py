@@ -36,13 +36,16 @@ if auto_refresh:
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_prices(symbols):
     frames, failed = {}, []
-    for start in range(0, len(symbols), 10):
-        batch = symbols[start:start + 10]
+    # Chia 60 mã thành 3 lô lớn hơn để giảm số lần gọi Yahoo Finance.
+    # Timeout ngắn để ứng dụng không bị treo quá lâu khi nguồn phản hồi chậm.
+    batch_size = 20
+    for start in range(0, len(symbols), batch_size):
+        batch = symbols[start:start + batch_size]
         tickers = [f"{s}.VN" for s in batch]
         try:
             raw = yf.download(
                 tickers, period="2y", interval="1d", auto_adjust=True,
-                group_by="ticker", threads=False, progress=False, timeout=30
+                group_by="ticker", threads=True, progress=False, timeout=12
             )
             if raw is None or raw.empty:
                 failed.extend(batch)
@@ -71,7 +74,6 @@ def load_prices(symbols):
                     failed.append(symbol)
         except Exception:
             failed.extend(batch)
-        time.sleep(0.3)
     return frames, sorted(set(failed))
 
 def safe_zscore(series):
@@ -375,7 +377,7 @@ def load_market_index():
         try:
             raw = yf.download(
                 ticker, period="2y", interval="1d", auto_adjust=False,
-                progress=False, threads=False, timeout=25, group_by="column"
+                progress=False, threads=False, timeout=8, group_by="column"
             )
             if raw is None or raw.empty:
                 continue
@@ -416,7 +418,7 @@ def load_market_index():
                 "User-Agent": "Mozilla/5.0",
                 "Referer": "https://dchart.vndirect.com.vn/"
             },
-            timeout=20
+            timeout=8
         )
         response.raise_for_status()
         payload = response.json()
@@ -436,10 +438,11 @@ def load_market_index():
     return pd.DataFrame()
 
 
-with st.spinner("Đang tải dữ liệu giá công khai… lần đầu có thể mất vài phút."):
-
+with st.status("Đang tải dữ liệu giá cho 60 mã…", expanded=False) as load_status:
     price_map, failed = load_prices(tuple(UNIVERSE))
+    load_status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã. Đang kiểm tra VN-Index…")
     market_frame = load_market_index()
+    load_status.update(label=f"Hoàn tất tải dữ liệu: {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
 records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame, market_frame)) is not None]
 if not records:
