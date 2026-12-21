@@ -411,8 +411,8 @@ if not records:
 rank = score_cross_section(pd.DataFrame(records))
 vol_rank = rank["Volatility 20P"].rank(pct=True, method="average")
 rank["Đánh giá Volatility"] = np.select(
-    [vol_rank <= 0.25, vol_rank <= 0.50, vol_rank <= 0.75, vol_rank > 0.75],
-    ["Thấp", "Trung bình", "Cao", "Rất cao"], default="—"
+    [vol_rank <= 0.50, vol_rank <= 0.75, vol_rank > 0.75],
+    ["Tốt", "Trung bình", "Xấu"], default="—"
 )
 if market_frame is not None and not market_frame.empty:
     market_close = market_frame["Close"].dropna()
