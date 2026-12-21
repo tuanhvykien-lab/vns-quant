@@ -334,7 +334,7 @@ def score_cross_section(data):
     )
     return df.sort_values("Quant Score", ascending=False).reset_index(drop=True)
 
-def select_setup_candidates(data):
+def select_setup_candidates(data, return_all=False):
     """Three-stage growth-stock screen: trend, contraction, then breakout readiness."""
     df = data.copy()
 
@@ -382,6 +382,8 @@ def select_setup_candidates(data):
         0.30 * rs_score + 0.30 * vcp_score + 0.20 * stability +
         0.10 * proximity + 0.10 * liquidity
     ).round(1)
+    if return_all:
+        return df.sort_values("Điểm thiết lập", ascending=False).reset_index(drop=True)
     return df[df["Đạt bộ lọc 3 lớp"]].sort_values(
         "Điểm thiết lập", ascending=False
     ).reset_index(drop=True)
@@ -679,7 +681,8 @@ latest = pd.to_datetime(rank_all["Ngày dữ liệu"]).max()
 st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Tải được {len(price_map)}/{len(UNIVERSE)} mã • Đủ thanh khoản: {len(rank_all)} mã • Qua bộ lọc xu hướng/rủi ro/Quant: {len(rank)} mã • Cache 30 phút")
 
 # Không ép đủ 20 mã: chỉ giữ cổ phiếu vượt qua cả 3 lớp điều kiện.
-candidates = select_setup_candidates(rank_all)
+setup_all = select_setup_candidates(rank_all, return_all=True)
+candidates = setup_all[setup_all["Đạt bộ lọc 3 lớp"]].copy().reset_index(drop=True)
 candidates.insert(0, "Hạng thiết lập", np.arange(1, len(candidates) + 1))
 
 tab0, tab1, tab2, tab3 = st.tabs(["🏆 Top 20 Quant", "🎯 Cổ phiếu đạt 3 lớp", "🧪 Phương pháp", "📊 Walk-forward Backtest"])
@@ -707,7 +710,7 @@ with tab1:
     st.metric("Số mã đạt đủ 3 lớp", len(candidates))
     if candidates.empty:
         st.warning("Hiện chưa có mã nào vượt đủ 3 lớp. Hãy xem số lượng từng lớp bên dưới để biết điều kiện nào đang loại nhiều mã nhất.")
-        layer_counts = {col: int((rank_all[col] == "Đạt").sum()) for col in ["Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá"] if col in rank_all.columns}
+        layer_counts = {col: int((setup_all[col] == "Đạt").sum()) for col in ["Lớp 1 - Xu hướng", "Lớp 2 - Tích lũy", "Lớp 3 - Bứt phá"]}
         st.write(layer_counts)
     else:
         show = candidates[["Hạng thiết lập", "Mã", "Giá", "Điểm thiết lập",
