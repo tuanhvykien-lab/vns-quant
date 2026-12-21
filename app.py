@@ -832,7 +832,7 @@ with tab2:
         st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này.")
     else:
         cols = [
-            "Mã", "Giá", "VCP", "VCP Score", "VCP Số nhịp", "VCP Độ sâu",
+            "Mã", "Giá", "VCP", "VCP Số nhịp", "VCP Độ sâu",
             "VCP Pivot", "VCP Cách Pivot", "VCP Độ chặt 15P",
             "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
         ]
