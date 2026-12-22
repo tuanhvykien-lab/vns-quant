@@ -257,10 +257,18 @@ def detect_vcp(frame, rs120=np.nan):
         strict_trend and descending and count >= 2 and recent_final and
         volume_dry and tightness <= 0.08 and near_pivot
     )
+    # Early-forming watchlist: deliberately broader than confirmed VCP, while
+    # still requiring an established uptrend, at least one visible pullback,
+    # a relatively tight base, and price reasonably near the pivot.
+    early_near_pivot = bool(pd.notna(pivot_distance) and -0.10 <= pivot_distance <= 0.15)
+    early_contraction = count >= 1 and recent_final
+    early_volatility = (
+        (pd.notna(atr_ratio) and atr_ratio <= 1.05) or
+        (pd.notna(tightness) and tightness <= 0.15) or volume_dry
+    )
     forming = bool(
-        early_trend and descending and count >= 2 and recent_final and
-        (volume_dry or (pd.notna(atr_ratio) and atr_ratio <= 0.95)) and
-        tightness <= 0.12 and near_pivot
+        early_trend and early_contraction and early_volatility and
+        tightness <= 0.15 and early_near_pivot
     )
 
     contraction_score = (
@@ -763,7 +771,7 @@ with tab0:
     st.subheader("Sàng lọc VCP theo Mark Minervini")
     st.caption(
         "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
-        "Vũ trụ gồm HOSE, HNX, UPCoM; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. Relative Strength là tiêu chí xác nhận bổ trợ, không chặn nhận diện cấu trúc VCP khi thiếu dữ liệu VN-Index."
+        "Vũ trụ gồm HOSE, HNX, UPCoM; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. VCP chuẩn giữ tiêu chuẩn nghiêm ngặt; VCP đang hình thành là danh sách theo dõi sớm với điều kiện co hẹp linh hoạt hơn. Relative Strength là tiêu chí bổ trợ."
     )
     if vcp_data.empty:
         st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
