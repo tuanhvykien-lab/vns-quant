@@ -96,8 +96,9 @@ def _kbs_series(payload, aliases):
     for i, head in enumerate(payload.get("Head", [])[:4]):
         try:
             year = int(head.get("YearPeriod"))
-            term = str(head.get("TermCode", head.get("TermName", ""))).upper()
-            quarter = int(term.replace("Q", "").strip()[:1]) if "Q" in term else 0
+            term = str(head.get("TermCode", head.get("TermName", ""))).upper().strip()
+            digits = [char for char in term if char in "1234"]
+            quarter = int(digits[-1]) if digits else 0
             value = _as_float(row.get(f"Value{i+1}"))
             if quarter in (1, 2, 3, 4) and pd.notna(value):
                 output[(year, quarter)] = value
@@ -175,7 +176,7 @@ def fetch_kbs_financials(symbols, max_workers=12):
         for report in (income1, income2):
             sales.update(_kbs_series(report, [
                 "Net revenue", "Revenue from sales and services", "Doanh thu thuần",
-                "Doanh thu bán hàng và cung cấp dịch vụ"
+                "Doanh thu bán hàng và cung cấp dịch vụ", "Revenue"
             ]))
             profit.update(_kbs_series(report, [
                 "Profit after tax attributable to parent company",
@@ -187,7 +188,8 @@ def fetch_kbs_financials(symbols, max_workers=12):
             ]))
         cfo = _kbs_series(cashflow, [
             "Net cash flows from operating activities", "Net cash flow from operating activities",
-            "Lưu chuyển tiền thuần từ hoạt động kinh doanh"
+            "Lưu chuyển tiền thuần từ hoạt động kinh doanh",
+            "Cash flow from operating activities"
         ])
         debt = _kbs_series(balance, ["Total liabilities", "Tổng nợ phải trả"])
         equity = _kbs_series(balance, ["Total equity", "Owner's equity", "Vốn chủ sở hữu"])
