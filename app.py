@@ -10,7 +10,7 @@ st.set_page_config(page_title="VNS Quant Growth + Value + GARP", page_icon="📈
 
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from fundamental_scoring import fetch_fireant_financials, score_fundamentals
+from fundamental_scoring import fetch_fireant_financials, fetch_kbs_financials, score_fundamentals
 
 KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
 KBS_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Accept-Language": "vi", "x-lang": "vi"}
@@ -771,20 +771,25 @@ def get_fireant_token():
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_fundamental_snapshot(token, symbols):
-    rows, error = fetch_fireant_financials(token)
+    if token:
+        rows, error = fetch_fireant_financials(token)
+        source = "FireAnt"
+    else:
+        rows, error = fetch_kbs_financials(symbols)
+        source = "KBS public API"
     if not rows:
-        return pd.DataFrame(), error
+        return pd.DataFrame(), error, source
     allowed = set(symbols)
     rows = [row for row in rows if str(row.get("symbol", "")).strip().upper() in allowed]
-    return score_fundamentals(rows), ""
+    return score_fundamentals(rows), "", source
 
 
 fireant_token = get_fireant_token()
-if fireant_token:
-    with st.spinner("Đang tải BCTC và tính điểm Growth / Value / GARP…"):
-        fundamental_scores, fundamental_error = load_fundamental_snapshot(fireant_token, tuple(UNIVERSE))
-else:
-    fundamental_scores, fundamental_error = pd.DataFrame(), "Chưa cấu hình FIREANT_ACCESS_TOKEN trong Streamlit Secrets."
+liquid_symbols = tuple(pd.DataFrame(records)["Mã"].astype(str).tolist())
+with st.spinner("Đang tải BCTC và tính điểm Growth / Value / GARP…"):
+    fundamental_scores, fundamental_error, fundamental_source = load_fundamental_snapshot(
+        fireant_token, liquid_symbols
+    )
 
 if st.button("🔄 Làm mới toàn bộ dữ liệu", type="primary"):
     load_prices.clear()
@@ -829,7 +834,7 @@ if fundamental_scores.empty:
 else:
     scored_count = int(fundamental_scores["VNS Quant Score"].notna().sum())
     st.success(
-        f"Đã nhận dữ liệu tài chính cho {len(fundamental_scores)} mã thuộc HOSE + HNX • "
+        f"Nguồn BCTC: {fundamental_source} • Đã nhận dữ liệu cho {len(fundamental_scores)} mã HOSE + HNX • "
         f"{scored_count} mã đủ dữ liệu để xếp hạng tổng hợp."
     )
 
@@ -887,7 +892,7 @@ with tab0:
         "Điểm kỹ thuật được hiển thị riêng và không cộng vào Quant Score."
     )
     if ranked.empty:
-        st.info("Chưa thể tạo Top 20: cần dữ liệu BCTC hợp lệ, đủ độ phủ và token FireAnt.")
+        st.info("Chưa thể tạo Top 20: cần dữ liệu BCTC hợp lệ và đủ độ phủ từ KBS/FireAnt.")
     else:
         top20 = ranked.head(20).copy()
         display_rank_table(
@@ -937,7 +942,7 @@ with tab1:
             "growth_rank"
         )
     else:
-        st.info("Cần cấu hình nguồn BCTC trước khi tính Growth Score.")
+        st.info("Chưa nhận được BCTC hợp lệ từ nguồn dữ liệu.")
 
 
 with tab2:
@@ -953,7 +958,7 @@ with tab2:
             "value_rank"
         )
     else:
-        st.info("Cần cấu hình nguồn BCTC trước khi tính Value Score.")
+        st.info("Chưa nhận được BCTC hợp lệ từ nguồn dữ liệu.")
 
 
 with tab3:
@@ -969,7 +974,7 @@ with tab3:
             "garp_rank"
         )
     else:
-        st.info("Cần cấu hình nguồn BCTC trước khi tính GARP Score.")
+        st.info("Chưa nhận được BCTC hợp lệ từ nguồn dữ liệu.")
 
 
 with tab4:
@@ -1054,9 +1059,9 @@ with tab5:
     - Ngân hàng, bảo hiểm và chứng khoán có cấu trúc BCTC riêng; các chỉ tiêu không phù hợp sẽ để trống, không áp công thức doanh nghiệp sản xuất.
     
     **Nguồn dữ liệu BCTC**
-    - FireAnt API: endpoint all-financial-data, dữ liệu quý gần nhất.
-    - API yêu cầu OAuth2 access token có scope symbols-read.
-    - Chưa có token hoặc API lỗi thì bảng xếp hạng không hiển thị điểm giả.
+    - Mặc định: KBS public API, lấy BCTC quý, chỉ tiêu tài chính, dòng tiền và bảng cân đối; không cần tài khoản SSI.
+    - Có thể cấu hình FIREANT_ACCESS_TOKEN (OAuth2, scope symbols-read) để dùng FireAnt thay KBS.
+    - Khi nguồn dữ liệu lỗi hoặc thiếu chỉ tiêu, hệ thống không tự tạo điểm giả.
     
     **Giới hạn**
     - Điểm số hiện là bộ lọc định lượng minh bạch, chưa phải mô hình đã được chứng minh có lợi nhuận vượt trội.
