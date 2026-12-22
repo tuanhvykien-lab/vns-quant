@@ -200,7 +200,7 @@ def score_fundamentals(rows):
         roe = _linear(row["ROE"], 0.05, 0.25)
         margin = _linear(row["Biên LN gộp"], 0.05, 0.40)
         cash = _linear(row["CFO/ LN"], -0.25, 1.25)
-        debt = _linear(row["Nợ/VCSH"], 3.0, 0.0) if pd.notna(row["Nợ/VCSH"]) else np.nan
+        debt = (100 - _linear(row["Nợ/VCSH"], 0.0, 3.0)) if pd.notna(row["Nợ/VCSH"]) else np.nan
 
         growth = _weighted_score([(rev, 20), (profit, 25), (eps, 25),
                                   (roe, 15), (margin, 10), (cash, 5)])
