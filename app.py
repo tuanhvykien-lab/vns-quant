@@ -625,7 +625,7 @@ m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
 with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_errors) or len(UNIVERSE) < 700):
     st.write(" • ".join(f"{exchange}: {count} mã" for exchange, count in universe_counts.items()))
-    st.caption(f"Nguồn danh sách: {universe_source} • SSI giá: {price_stats[\"ssi\"]} • Yahoo: {price_stats[\"yahoo\"]} • Thiếu: {price_stats[\"failed\"]}")
+    st.caption(f"Nguồn danh sách: {universe_source} • SSI giá: {price_stats['ssi']} • Yahoo: {price_stats['yahoo']} • Thiếu: {price_stats['failed']}")
     if not all(get_ssi_credentials()): st.info("Chưa cấu hình SSI API Key/Secret. Thêm SSI_API_KEY và SSI_API_SECRET trong Streamlit Secrets để bật SSI; hiện đang dùng KBS + Yahoo.")
     if universe_errors:
         st.warning("Không lấy được danh sách đầy đủ từ: " + ", ".join(universe_errors))
@@ -755,7 +755,7 @@ else:
     st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 120P: {rs120_available}/{len(records)} mã")
 
 latest = pd.to_datetime(pd.DataFrame(records)["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • SSI: {price_stats["ssi"]} • Yahoo: {price_stats["yahoo"]} • Đủ thanh khoản ≥2 tỷ/ngày: {len(records)} mã")
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • SSI: {price_stats['ssi']} • Yahoo: {price_stats['yahoo']} • Đủ thanh khoản ≥2 tỷ/ngày: {len(records)} mã")
 
 standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
 forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
