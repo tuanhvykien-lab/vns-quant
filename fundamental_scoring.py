@@ -76,15 +76,17 @@ def _kbs_rows(payload):
 def _kbs_find_row(payload, aliases):
     wanted = [_norm_label(x) for x in aliases]
     rows = _kbs_rows(payload)
-    # Prefer exact/near-exact matches before broader substring matches.
-    for row in rows:
-        label = _norm_label(row.get("NameEn", "")) + " " + _norm_label(row.get("Name", ""))
-        if any(label.strip() == x for x in wanted):
-            return row
-    for row in rows:
-        label = _norm_label(row.get("NameEn", "")) + " " + _norm_label(row.get("Name", ""))
-        if any(x and x in label for x in wanted):
-            return row
+    # Match preferred aliases first so "net revenue" wins over gross "revenue".
+    for alias in wanted:
+        for row in rows:
+            label = _norm_label(row.get("NameEn", "")) + " " + _norm_label(row.get("Name", ""))
+            if label.strip() == alias:
+                return row
+    for alias in wanted:
+        for row in rows:
+            label = _norm_label(row.get("NameEn", "")) + " " + _norm_label(row.get("Name", ""))
+            if alias and alias in label:
+                return row
     return None
 
 
