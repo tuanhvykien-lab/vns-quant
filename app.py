@@ -490,49 +490,6 @@ def select_setup_candidates(data, return_all=False):
     ).reset_index(drop=True)
 
 
-def add_psca_assessment(data, market_regime):
-    """PSCA focused on the latest 3–6 months (about 60–120 trading sessions)."""
-    df = data.copy()
-    # Price: assess the medium-term trend rather than relying on MA20 alone.
-    price_good = (df["Giá"] > df["SMA50"]) & (df["Giá"] > df["SMA100"])
-    price_mixed = df["Giá"] > df["SMA100"]
-    # Structure: require the 50-session average to be above MA100 and rising
-    # over roughly three months; MA50 rising alone is a neutral structure.
-    structure_good = (
-        (df["SMA50"] > df["SMA100"]) &
-        (df["SMA50"] > df["SMA50 60P trước"])
-    )
-    structure_mixed = df["SMA50"] > df["SMA50 60P trước"]
-    # Context: use six-month relative strength, not only the 60-session figure.
-    rs_positive = df["Relative Strength 120P"] > 0
-    context_positive = (market_regime == "Tích cực") & rs_positive
-    context_neutral = (market_regime == "Trung tính") & rs_positive
-    # Entry trigger uses a 60-session breakout; volume is compared with
-    # the average of the 20 sessions before the current session.
-    breakout = (
-        (df["Giá"] > df["Đỉnh 60P trước"]) &
-        (df["KL breakout"] >= 1.5) &
-        structure_good & context_positive
-    )
-    df["PSCA - Price"] = np.select(
-        [price_good, price_mixed], ["Tốt", "Trung bình"], default="Yếu"
-    )
-    df["PSCA - Structure"] = np.where(
-        structure_good, "Tốt",
-        np.where(structure_mixed, "Trung bình", "Yếu")
-    )
-    df["PSCA - Context"] = np.where(
-        context_positive, "Thuận lợi",
-        np.where(context_neutral, "Trung tính", "Bất lợi")
-    )
-    df["PSCA - Action"] = np.select(
-        [breakout, price_good & structure_good & (context_positive | context_neutral),
-         price_mixed & rs_positive],
-        ["Breakout xác nhận", "Chờ điểm mua", "Theo dõi"],
-        default="Đứng ngoài"
-    )
-    return df
-
 
 def run_walk_forward(price_map, max_positions=10, cost_bps=15, market_frame=None):
     """Non-overlapping 20-session walk-forward test; signals use data available at rebalance close."""
@@ -754,82 +711,45 @@ if market_frame is not None and not market_frame.empty:
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
 
-# PSCA is the sole decision framework in this version.
-psca = add_psca_assessment(pd.DataFrame(records), market_regime)
-action_order = {
-    "Breakout xác nhận": 0,
-    "Chờ điểm mua": 1,
-    "Theo dõi": 2,
-    "Đứng ngoài": 3,
-}
-psca["Ưu tiên PSCA"] = psca["PSCA - Action"].map(action_order).fillna(4)
-psca = psca.sort_values(
-    ["Ưu tiên PSCA", "Relative Strength 120P", "GTGD TB 20P"],
-    ascending=[True, False, False],
+# VCP is the primary and independent screening framework.
+vcp_data = pd.DataFrame(records)
+vcp_data = vcp_data[vcp_data["VCP"].isin(["VCP chuẩn", "VCP đang hình thành"])].copy()
+vcp_data = vcp_data.sort_values(
+    ["VCP", "VCP Score", "Relative Strength 120P", "GTGD TB 20P"],
+    ascending=[True, False, False, False],
     na_position="last",
 ).reset_index(drop=True)
-psca.insert(0, "Hạng PSCA", np.arange(1, len(psca) + 1))
 
-rs_available = int(psca["Relative Strength 20P"].notna().sum())
-rs60_available = int(psca["Relative Strength 60P"].notna().sum())
-if market_frame is None or market_frame.empty or rs_available == 0:
-    st.warning("Chưa tải được dữ liệu VN-Index; phần Context/Relative Strength sẽ thiếu độ tin cậy. Hãy kiểm tra nguồn dữ liệu.")
+rs_available = int(pd.DataFrame(records)["Relative Strength 20P"].notna().sum())
+rs120_available = int(pd.DataFrame(records)["Relative Strength 120P"].notna().sum())
+if market_frame is None or market_frame.empty or rs120_available == 0:
+    st.warning("Thiếu dữ liệu VN-Index/Relative Strength. VCP vẫn được phân tích cấu trúc giá, nhưng đánh giá xu hướng sẽ kém tin cậy.")
 else:
     index_source = market_frame.attrs.get("source", "Nguồn dự phòng")
-    st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 20P: {rs_available}/{len(psca)} mã • RS 60P: {rs60_available}/{len(psca)} mã")
+    st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 120P: {rs120_available}/{len(records)} mã")
 
-st.caption(f"Trạng thái thị trường: {market_regime}")
-latest = pd.to_datetime(psca["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • Đủ thanh khoản ≥5 tỷ/ngày: {len(psca)} mã")
+latest = pd.to_datetime(pd.DataFrame(records)["Ngày dữ liệu"]).max()
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • Đủ thanh khoản ≥5 tỷ/ngày: {len(records)} mã")
 
-action_counts = psca["PSCA - Action"].value_counts()
+standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
+forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
+breakout_count = int(vcp_data["VCP Breakout"].fillna(False).sum())
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Breakout xác nhận", int(action_counts.get("Breakout xác nhận", 0)))
-c2.metric("Chờ điểm mua", int(action_counts.get("Chờ điểm mua", 0)))
-c3.metric("Theo dõi", int(action_counts.get("Theo dõi", 0)))
-c4.metric("Đứng ngoài", int(action_counts.get("Đứng ngoài", 0)))
+c1.metric("VCP chuẩn", standard_count)
+c2.metric("VCP đang hình thành", forming_count)
+c3.metric("Đang breakout", breakout_count)
+c4.metric("Tổng mã đạt VCP", len(vcp_data))
 
-tab0, tab1, tab2, tab3, tab4 = st.tabs(["🎯 Cơ hội PSCA", "📋 Toàn bộ mã theo PSCA", "🔎 Bộ lọc VCP", "📖 Phương pháp", "🧪 Backtest"])
+tab0, tab1, tab2 = st.tabs(["🔎 Bộ lọc VCP", "📖 Phương pháp VCP", "🧪 Backtest"])
 
-def show_psca_table(data, key):
-    cols = [
-        "Hạng PSCA", "Mã", "Giá", "PSCA - Price", "PSCA - Structure",
-        "PSCA - Context", "PSCA - Action", "Relative Strength 20P",
-        "Relative Strength 120P", "GTGD TB 20P",
-    ]
-    view = data[cols].copy()
-    view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-    view["Relative Strength 20P"] = view["Relative Strength 20P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
-    view["Relative Strength 120P"] = view["Relative Strength 120P"].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
-    view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-    st.dataframe(view, use_container_width=True, hide_index=True)
-    st.download_button(
-        "Tải danh sách CSV",
-        data.to_csv(index=False).encode("utf-8-sig"),
-        f"vns_quant_psca_{key}.csv",
-        "text/csv",
-        key=f"download_psca_{key}",
-    )
-
-
-with tab2:
+with tab0:
     st.subheader("Sàng lọc VCP theo Mark Minervini")
-    vcp_data = psca[psca["VCP"].isin(["VCP chuẩn", "VCP đang hình thành"])].copy()
-    vcp_data = vcp_data.sort_values(["VCP", "VCP Score"], ascending=[True, False])
-    standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
-    forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
-    breakout_count = int(vcp_data["VCP Breakout"].fillna(False).sum())
-    a, b, c = st.columns(3)
-    a.metric("VCP chuẩn", standard_count)
-    b.metric("VCP đang hình thành", forming_count)
-    c.metric("Đang breakout", breakout_count)
     st.caption(
-        "VCP được nhận diện độc lập với phân loại PSCA. Bộ lọc không tự động loại mã khỏi PSCA "
-        "và không phát lệnh mua/bán. Vũ trụ vẫn gồm HOSE, HNX, UPCoM và thanh khoản bình quân "
-        "20 phiên tối thiểu 5 tỷ đồng/ngày."
+        "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
+        "Vũ trụ gồm HOSE, HNX, UPCoM; thanh khoản bình quân 20 phiên tối thiểu 5 tỷ đồng/ngày."
     )
     if vcp_data.empty:
-        st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này.")
+        st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
     else:
         cols = [
             "Mã", "Giá", "VCP", "VCP Số nhịp", "VCP Độ sâu",
@@ -849,50 +769,29 @@ with tab2:
             "vns_quant_vcp.csv", "text/csv", key="download_vcp"
         )
 
-with tab0:
-    st.subheader("Cổ phiếu có hành động PSCA tích cực")
-    opportunities = psca[psca["PSCA - Action"].isin(["Breakout xác nhận", "Chờ điểm mua", "Theo dõi"])].copy()
-    if opportunities.empty:
-        st.warning("Chưa có mã nào đạt trạng thái theo dõi trở lên. Xem tab Toàn bộ mã để kiểm tra các điều kiện Price, Structure và Context.")
-    else:
-        show_psca_table(opportunities, "opportunities")
-
 with tab1:
-    st.subheader("Toàn bộ cổ phiếu đủ dữ liệu và thanh khoản")
-    st.caption("Danh sách không bị lọc trước bằng Quant Score hoặc VCP. Các mã được phân loại trực tiếp theo Price, Structure, Context và Action.")
-    show_psca_table(psca, "all")
-
-with tab3:
     st.markdown("""
-    **PSCA — phương pháp dùng để phân loại cổ phiếu**
-
-    - **Thời gian nghiên cứu:** tập trung 3–6 tháng gần nhất, tương đương khoảng 60–120 phiên giao dịch; vẫn tải lịch sử dài hơn để tính các đường trung bình cần thiết.
-    - **Price (Giá):** Tốt khi giá nằm trên cả MA50 và MA100; Trung bình khi giá trên MA100; Yếu khi giá không vượt MA100.
-    - **Structure (Cấu trúc):** Tốt khi MA50 nằm trên MA100 và MA50 cao hơn mức 60 phiên trước; Trung bình khi MA50 tăng trong 60 phiên nhưng chưa vượt MA100; Yếu trong các trường hợp còn lại. Đây là proxy xu hướng, chưa phải nhận diện swing HH/HL hoàn chỉnh.
-    - **Context (Bối cảnh):** dựa trên xu hướng VN-Index theo MA100/MA200 và độ dốc MA100 trong khoảng 60 phiên, kết hợp RS 120 phiên của cổ phiếu; RS 120 phiên dương mới được xem là tích cực.
-    - **Action (Hành động):** Breakout xác nhận khi giá vượt đỉnh 60 phiên trước, khối lượng hiện tại ít nhất 1,5 lần bình quân 20 phiên trước đó, Structure tốt và Context thuận lợi. Chờ điểm mua khi Price và Structure tốt, Context thuận lợi/trung tính. Theo dõi khi giá trên MA100 và RS120 dương. Còn lại là Đứng ngoài.
-
-    **Thứ tự ưu tiên:** Breakout xác nhận → Chờ điểm mua → Theo dõi → Đứng ngoài. PSCA là hệ thống sàng lọc và hỗ trợ quyết định, không phải lệnh mua/bán tự động.
-
-    **Phạm vi dữ liệu:** HOSE, HNX và UPCoM; chỉ giữ mã có dữ liệu đủ dài và giá trị giao dịch bình quân 20 phiên từ 5 tỷ đồng/ngày. Nguồn giá hiện tại là Yahoo Finance, nên có thể thiếu mã hoặc dữ liệu chậm.
-
     **VCP theo Mark Minervini — hai trạng thái:**
+
     - **VCP chuẩn:** xu hướng kiểu Trend Template (giá trên MA50, MA50 trên MA150, MA150 trên MA200, MA200 đi lên; giá nằm trong vùng 25% so với đỉnh 52 tuần và cao hơn ít nhất 25% so với đáy 52 tuần), tối thiểu 2 nhịp co hẹp giảm dần, khối lượng co lại, nền 15 phiên chặt không quá 8%, giá cách Pivot không quá 8%.
     - **VCP đang hình thành:** xu hướng tăng sớm hơn, tối thiểu 2 nhịp co hẹp giảm dần, độ chặt tối đa 12%, có dấu hiệu cạn cung qua volume hoặc ATR và ở gần Pivot.
     - **Pivot:** đỉnh của nhịp co hẹp cuối; breakout được đánh dấu riêng khi giá vượt Pivot không quá 5% với khối lượng phiên ít nhất 1,4 lần trung bình 50 phiên.
     - **Thời gian:** dùng tối đa 120 phiên gần nhất để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
-    - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, không thay thế việc xem biểu đồ. Relative Strength 120 phiên là proxy so với VN-Index; chưa phải RS Rating percentile chính thức của Minervini.
+    - **Relative Strength:** so sánh hiệu suất 120 phiên với VN-Index; đây là proxy, chưa phải RS Rating percentile chính thức của Minervini.
+    - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 5 tỷ đồng/ngày.
+    - **Phạm vi:** HOSE, HNX và UPCoM. Nguồn danh sách là API KBS, nguồn giá Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
+    - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, cần kiểm tra biểu đồ trước khi ra quyết định.
     """)
     st.write(f"Danh sách mã từ nguồn: {len(UNIVERSE)}")
     st.write(f"Mã tải được: {len(price_map)}")
-    st.write(f"Mã đủ thanh khoản và được PSCA đánh giá: {len(psca)}")
+    st.write(f"Mã đủ dữ liệu và thanh khoản: {len(records)}")
     if failed:
         st.write("Mã thiếu dữ liệu giá: " + ", ".join(failed))
 
-st.caption("VNS Quant 4.0 • PSCA + VCP • Không tự động đặt lệnh")
+st.caption("VNS Quant 4.0 • VCP theo Mark Minervini • Không tự động đặt lệnh")
 
 
-with tab4:
+with tab2:
     st.subheader("Kiểm định cuốn chiếu 20 phiên")
     st.caption(
         "Mỗi lần tái cân bằng, mô hình tính lại 5 nhóm nhân tố bằng dữ liệu có sẵn đến ngày đó, "
