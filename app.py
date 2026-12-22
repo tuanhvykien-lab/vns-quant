@@ -445,7 +445,7 @@ def select_setup_candidates(data, return_all=False):
         (df["SMA50"] > df["SMA100"]) &
         (df["SMA50"] > df["SMA50 20P trước"]) &
         (df["Relative Strength 60P"] > 0) &
-        (df["GTGD TB 20P"] >= 5_000_000_000)
+        (df["GTGD TB 20P"] >= 2_000_000_000)
     )
 
     # Layer 2 — nền tích lũy: biên độ đã co hẹp, khối lượng không phình bất thường.
@@ -591,7 +591,7 @@ def performance_stats(returns, periods_per_year=252 / 20):
 
 st.info(
     "Nguồn danh sách: API KBS (HOSE, HNX, UPCoM); nguồn giá: Yahoo Finance (.VN). "
-    "Bộ lọc thanh khoản: giá trị giao dịch bình quân 20 phiên tối thiểu 5 tỷ đồng/ngày. "
+    "Bộ lọc thanh khoản: giá trị giao dịch bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. "
     "Giá trị giao dịch ước tính bằng giá đóng cửa × khối lượng từ nguồn giá. "
     "Bộ lọc và backtest là công cụ nghiên cứu, chưa xác nhận hiệu quả đầu tư."
 )
@@ -693,9 +693,9 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE, HNX và
 
 records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame, market_frame)) is not None]
 # Exclude stocks with 20-session average traded value below VND 5 billion/day.
-records = [x for x in records if pd.notna(x.get("GTGD TB 20P")) and x["GTGD TB 20P"] >= 5_000_000_000]
+records = [x for x in records if pd.notna(x.get("GTGD TB 20P")) and x["GTGD TB 20P"] >= 2_000_000_000]
 if not records:
-    st.error("Không có mã nào đủ dữ liệu và đạt thanh khoản tối thiểu 5 tỷ đồng/ngày. Kiểm tra nguồn dữ liệu hoặc ngày giao dịch.")
+    st.error("Không có mã nào đủ dữ liệu và đạt thanh khoản tối thiểu 2 tỷ đồng/ngày. Kiểm tra nguồn dữ liệu hoặc ngày giao dịch.")
     st.stop()
 
 if market_frame is not None and not market_frame.empty:
@@ -730,7 +730,7 @@ else:
     st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 120P: {rs120_available}/{len(records)} mã")
 
 latest = pd.to_datetime(pd.DataFrame(records)["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • Đủ thanh khoản ≥5 tỷ/ngày: {len(records)} mã")
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • Đủ thanh khoản ≥2 tỷ/ngày: {len(records)} mã")
 
 standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
 forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
@@ -747,7 +747,7 @@ with tab0:
     st.subheader("Sàng lọc VCP theo Mark Minervini")
     st.caption(
         "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
-        "Vũ trụ gồm HOSE, HNX, UPCoM; thanh khoản bình quân 20 phiên tối thiểu 5 tỷ đồng/ngày."
+        "Vũ trụ gồm HOSE, HNX, UPCoM; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày."
     )
     if vcp_data.empty:
         st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
@@ -798,7 +798,7 @@ with tab1:
     - **Pivot:** đỉnh của nhịp co hẹp cuối; breakout được đánh dấu riêng khi giá vượt Pivot không quá 5% với khối lượng phiên ít nhất 1,4 lần trung bình 50 phiên.
     - **Thời gian:** dùng tối đa 120 phiên gần nhất để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
     - **Relative Strength:** so sánh hiệu suất 120 phiên với VN-Index; đây là proxy, chưa phải RS Rating percentile chính thức của Minervini.
-    - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 5 tỷ đồng/ngày.
+    - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 2 tỷ đồng/ngày.
     - **Phạm vi:** HOSE, HNX và UPCoM. Nguồn danh sách là API KBS, nguồn giá Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
     - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, cần kiểm tra biểu đồ trước khi ra quyết định.
     """)
