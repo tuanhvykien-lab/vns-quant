@@ -678,9 +678,6 @@ with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_e
             "Không nên coi đây là toàn bộ HOSE và HNX; cần đối chiếu nguồn dữ liệu độc lập."
         )
 
-if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
-    load_prices.clear()
-
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_market_index():
     # Try Yahoo first, then VNDirect's public daily chart endpoint as fallback.
@@ -791,6 +788,7 @@ else:
 
 if st.button("🔄 Làm mới toàn bộ dữ liệu", type="primary"):
     load_prices.clear()
+    load_market_index.clear()
     load_fundamental_snapshot.clear()
     st.rerun()
 
