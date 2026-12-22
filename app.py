@@ -229,7 +229,7 @@ def detect_vcp(frame, rs120=np.nan):
     leg_details = [
         f"N{i+1}: {x['peak']:,.0f}→{x['trough']:,.0f} ({x['depth']:.1%}, {x['duration']} phiên)"
         for i, x in enumerate(contractions)
-    )
+    ]
     if count:
         last = contractions[-1]
         pivot = float(last["peak"])
