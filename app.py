@@ -21,7 +21,7 @@ def load_market_universe():
         r.raise_for_status()
         payload = r.json()
         rows = payload if isinstance(payload, list) else payload.get("data", payload.get("stocks", []))
-        by_exchange = {"HOSE": set(), "HNX": set(), "UPCOM": set()}
+        by_exchange = {"HOSE": set(), "HNX": set()}
         for row in rows:
             if not isinstance(row, dict): continue
             symbol = str(row.get("symbol", row.get("sb", ""))).strip().upper()
@@ -29,7 +29,6 @@ def load_market_universe():
             if len(symbol) == 3 and symbol.isalpha():
                 if "HOSE" in exchange: by_exchange["HOSE"].add(symbol)
                 elif "HNX" in exchange: by_exchange["HNX"].add(symbol)
-                elif "UPCOM" in exchange: by_exchange["UPCOM"].add(symbol)
         symbols = sorted(set().union(*by_exchange.values()))
         if symbols:
             return symbols, [], {k: len(v) for k, v in by_exchange.items()}, "KBS public stock master"
@@ -48,7 +47,7 @@ def load_market_universe():
         elif isinstance(node, list):
             for item in node: found.update(extract(item))
         return found
-    for board in ("HOSE", "HNX", "UPCOM"):
+    for board in ("HOSE", "HNX"):
         try:
             r = requests.get(KBS_BASE + "/index/" + board + "/stocks", headers=KBS_HEADERS, timeout=20)
             r.raise_for_status(); by_exchange[board] = extract(r.json())
@@ -59,7 +58,7 @@ def load_market_universe():
 
 UNIVERSE, universe_errors, universe_counts, universe_source = load_market_universe()
 st.title("📈 VNS Quant 4.0")
-st.caption("Growth Stock Screen • HOSE + HNX + UPCoM • lọc thanh khoản toàn thị trường")
+st.caption("Growth Stock Screen • HOSE + HNX • lọc thanh khoản toàn thị trường")
 
 with st.sidebar:
     st.header("Thiết lập danh mục")
@@ -652,7 +651,7 @@ def performance_stats(returns, periods_per_year=252 / 20):
     }
 
 st.info(
-    f"Nguồn danh sách: {universe_source} (HOSE, HNX, UPCoM); giá ưu tiên KBS công khai, dự phòng Yahoo Finance (.VN). "
+    f"Nguồn danh sách: {universe_source} (HOSE, HNX); giá ưu tiên KBS công khai, dự phòng Yahoo Finance (.VN). "
     "Bộ lọc thanh khoản: giá trị giao dịch bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. "
     "Giá trị giao dịch ước tính bằng giá đóng cửa × khối lượng từ nguồn giá. "
     "Bộ lọc và backtest là công cụ nghiên cứu, chưa xác nhận hiệu quả đầu tư."
@@ -671,7 +670,7 @@ with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_e
     if len(UNIVERSE) < 700:
         st.warning(
             "Danh sách nguồn hiện trả về ít hơn quy mô thị trường dự kiến. "
-            "Không nên coi đây là toàn bộ HOSE, HNX và UPCoM; cần đối chiếu nguồn dữ liệu độc lập."
+            "Không nên coi đây là toàn bộ HOSE và HNX; cần đối chiếu nguồn dữ liệu độc lập."
         )
 
 if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
@@ -749,7 +748,7 @@ if len(UNIVERSE) == 0:
     st.error("Không lấy được danh sách cổ phiếu từ API KBS. Hệ thống dừng để tránh hiển thị nhầm rổ 60 mã cũ.")
     st.stop()
 
-with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE, HNX và UPCoM…", expanded=False) as load_status:
+with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE và HNX…", expanded=False) as load_status:
     price_map, failed, price_stats = load_prices(tuple(UNIVERSE))
     load_status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã. Đang kiểm tra VN-Index…")
     market_frame = load_market_index()
@@ -811,7 +810,7 @@ with tab0:
     st.subheader("Sàng lọc VCP theo Mark Minervini")
     st.caption(
         "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
-        "Vũ trụ gồm HOSE, HNX, UPCoM; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. VCP chuẩn giữ tiêu chuẩn nghiêm ngặt; VCP đang hình thành là danh sách theo dõi sớm với điều kiện co hẹp linh hoạt hơn. Relative Strength là tiêu chí bổ trợ."
+        "Vũ trụ gồm HOSE và HNX; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. VCP chuẩn giữ tiêu chuẩn nghiêm ngặt; VCP đang hình thành là danh sách theo dõi sớm với điều kiện co hẹp linh hoạt hơn. Relative Strength là tiêu chí bổ trợ."
     )
     if vcp_data.empty:
         st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
@@ -863,7 +862,7 @@ with tab1:
     - **Thời gian:** dùng tối đa 126 phiên gần nhất (xấp xỉ 6 tháng) để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
     - **Relative Strength:** so sánh hiệu suất 120 phiên với VN-Index; đây là proxy, chưa phải RS Rating percentile chính thức của Minervini.
     - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 2 tỷ đồng/ngày.
-    - **Phạm vi:** HOSE, HNX và UPCoM. Nguồn danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên KBS công khai, dự phòng Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
+    - **Phạm vi:** HOSE và HNX. Nguồn danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên KBS công khai, dự phòng Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
     - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, cần kiểm tra biểu đồ trước khi ra quyết định.
     """)
     st.write(f"Danh sách mã từ nguồn: {len(UNIVERSE)}")
