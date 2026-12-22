@@ -232,9 +232,11 @@ def detect_vcp(frame, rs120=np.nan):
     ma200_20 = ma200.iloc[-21] if len(ma200) >= 21 else np.nan
     high252 = full_close.tail(252).max()
     low252 = full_close.tail(252).min()
+    # Relative Strength is a confirmation factor, not a hard data-availability gate.
+    # Missing VN-Index data must not suppress otherwise valid price/volume VCP structures.
     rs_positive = bool(pd.notna(rs120) and rs120 > 0)
     trend_core = bool(
-        pd.notna(ma50_now) and pd.notna(ma150_now) and rs_positive and
+        pd.notna(ma50_now) and pd.notna(ma150_now) and
         last > ma50_now and ma50_now > ma150_now and ma50_now > ma50_20
     )
     strict_trend = bool(
@@ -761,7 +763,7 @@ with tab0:
     st.subheader("Sàng lọc VCP theo Mark Minervini")
     st.caption(
         "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
-        "Vũ trụ gồm HOSE, HNX, UPCoM; danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên SSI, dự phòng Yahoo; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày."
+        "Vũ trụ gồm HOSE, HNX, UPCoM; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. Relative Strength là tiêu chí xác nhận bổ trợ, không chặn nhận diện cấu trúc VCP khi thiếu dữ liệu VN-Index."
     )
     if vcp_data.empty:
         st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
