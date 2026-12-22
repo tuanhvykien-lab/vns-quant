@@ -818,7 +818,7 @@ with tab0:
     else:
         cols = [
             "Mã", "Giá", "VCP Số nhịp", "VCP Độ sâu",
-            "VCP Pivot", "VCP Cách Pivot", "VCP Độ sâu", "VCP Chi tiết nhịp", "VCP Độ chặt 15P",
+            "VCP Pivot", "VCP Cách Pivot", "VCP Chi tiết nhịp", "VCP Độ chặt 15P",
             "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
         ]
 
@@ -860,7 +860,7 @@ with tab1:
     - **VCP chuẩn:** xu hướng kiểu Trend Template (giá trên MA50, MA50 trên MA150, MA150 trên MA200, MA200 đi lên; giá nằm trong vùng 25% so với đỉnh 52 tuần và cao hơn ít nhất 25% so với đáy 52 tuần), tối thiểu 2 nhịp co hẹp giảm dần, khối lượng co lại, nền 15 phiên chặt không quá 8%, giá cách Pivot không quá 8%.
     - **VCP đang hình thành:** xu hướng tăng sớm hơn, tối thiểu 2 nhịp co hẹp giảm dần, độ chặt tối đa 12%, có dấu hiệu cạn cung qua volume hoặc ATR và ở gần Pivot.
     - **Pivot:** đỉnh của nhịp co hẹp cuối; breakout được đánh dấu riêng khi giá vượt Pivot không quá 5% với khối lượng phiên ít nhất 1,4 lần trung bình 50 phiên.
-    - **Thời gian:** dùng tối đa 120 phiên gần nhất để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
+    - **Thời gian:** dùng tối đa 126 phiên gần nhất (xấp xỉ 6 tháng) để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
     - **Relative Strength:** so sánh hiệu suất 120 phiên với VN-Index; đây là proxy, chưa phải RS Rating percentile chính thức của Minervini.
     - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 2 tỷ đồng/ngày.
     - **Phạm vi:** HOSE, HNX và UPCoM. Nguồn danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên KBS công khai, dự phòng Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
