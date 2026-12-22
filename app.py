@@ -6,7 +6,7 @@ import streamlit as st
 import yfinance as yf
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title="VNS Quant 4.0", page_icon="📈", layout="wide")
+st.set_page_config(page_title="VNS Quant Growth + Value + GARP", page_icon="📈", layout="wide")
 
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -59,15 +59,17 @@ def load_market_universe():
     return symbols, errors, {k: len(v) for k, v in by_exchange.items()}, "KBS per-board fallback"
 
 UNIVERSE, universe_errors, universe_counts, universe_source = load_market_universe()
-st.title("📈 VNS Quant 4.0")
-st.caption("Growth Stock Screen • HOSE + HNX • lọc thanh khoản toàn thị trường")
+st.title("📈 VNS Quant • Growth + Value + GARP")
+st.caption("Fundamental ranking • HOSE + HNX • kỳ nghiên cứu 6–12 tháng")
 
 with st.sidebar:
-    st.header("Thiết lập danh mục")
-    capital = st.number_input("Vốn mô phỏng (VND)", min_value=10_000_000, value=500_000_000, step=10_000_000)
-    max_positions = st.slider("Số mã tối đa trong danh mục", 1, 10, 10)
+    st.header("Thiết lập bộ lọc")
+    st.write("**Phạm vi:** HOSE + HNX")
+    st.write("**Kỳ đầu tư:** 6–12 tháng")
+    st.write("**Đầu ra:** Top 20")
+    st.write("**Thanh khoản:** ≥ 2 tỷ đồng/ngày")
     auto_refresh = st.toggle("Tự tải lại khi đang mở trang (30 phút)", value=True)
-    st.caption("Tải lại chỉ chạy khi phiên trình duyệt còn hoạt động. Dữ liệu Yahoo Finance có thể trễ/thiếu.")
+    st.caption("Tải lại chỉ chạy khi phiên trình duyệt còn hoạt động. Nguồn giá KBS, dự phòng Yahoo Finance.")
 
 if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="vns_quant_refresh")
@@ -661,9 +663,9 @@ st.info(
 )
 
 m1, m2, m3 = st.columns(3)
-m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
-m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
-m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
+m1.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
+m2.metric("Kỳ đầu tư nghiên cứu", "6–12 tháng")
+m3.metric("Danh sách đầu ra", "Top 20")
 with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_errors) or len(UNIVERSE) < 700):
     st.write(" • ".join(f"{exchange}: {count} mã" for exchange, count in universe_counts.items()))
     st.caption(f"Nguồn danh sách: {universe_source}. Thống kê tải giá sẽ hiển thị sau khi hoàn tất tải dữ liệu.")
@@ -784,6 +786,11 @@ if fireant_token:
         fundamental_scores, fundamental_error = load_fundamental_snapshot(fireant_token)
 else:
     fundamental_scores, fundamental_error = pd.DataFrame(), "Chưa cấu hình FIREANT_ACCESS_TOKEN trong Streamlit Secrets."
+
+if st.button("🔄 Làm mới toàn bộ dữ liệu", type="primary"):
+    load_prices.clear()
+    load_fundamental_snapshot.clear()
+    st.rerun()
 
 if not fundamental_scores.empty:
     fundamental_scores = fundamental_scores[
