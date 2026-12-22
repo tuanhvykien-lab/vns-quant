@@ -1,8 +1,8 @@
 """Fundamental Growth / Value / GARP scoring for VNS Quant.
 
-FireAnt's all-financial-data endpoint requires an OAuth2 access token with
-symbols-read scope. Missing fields remain NaN; the scorer never fabricates
-fundamental values or assigns a neutral score to missing reports.
+KBS public financial reports are the default source. FireAnt can be selected
+with an optional OAuth2 token. Missing fields remain NaN; the scorer never
+fabricates fundamental values or assigns neutral scores to missing reports.
 """
 from __future__ import annotations
 
