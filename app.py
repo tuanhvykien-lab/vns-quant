@@ -816,7 +816,7 @@ else:
 
 # Growth + Value + GARP is the primary screening framework.
 records_df = pd.DataFrame(records)
-latest = pd.to_datetime(records_df["Ngày data"] if "Ngày data" in records_df.columns else records_df["Ngày dữ liệu"]).max()
+latest = pd.to_datetime(records_df["Ngày dữ liệu"]).max()
 st.caption(
     f"Dữ liệu giá mới nhất: {latest:%d/%m/%Y} • Universe: {len(UNIVERSE)} mã HOSE + HNX • "
     f"Giá tải được: {len(price_map)}/{len(UNIVERSE)} • Đạt thanh khoản ≥2 tỷ/ngày: {len(records)}"
