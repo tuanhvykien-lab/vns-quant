@@ -345,7 +345,14 @@ def build_fundamental_frame(rows):
             profit_growth = _growth(profit_ttm, profit_prev)
         if pd.notna(eps_growth) and abs(eps_growth) > 2: eps_growth /= 100
 
-        industry = str(latest.get("icbCode") or latest.get("icbName") or "Unknown")
+        industry = str(latest.get("icbName") or latest.get("icbCode") or "Unknown")
+        industry_key = _norm_label(industry)
+        if any(term in industry_key for term in ("ngan hang", "bao hiem", "chung khoan")):
+            # Debt/equity, gross margin and operating cash conversion are not comparable
+            # with non-financial companies for banks, insurers and brokers.
+            debt_equity = np.nan
+            gross_margin = np.nan
+            cash_quality = np.nan
         records.append({
             "Mã": symbol, "Ngành": industry,
             "Doanh thu tăng trưởng": sale_growth,
