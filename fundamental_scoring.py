@@ -202,14 +202,23 @@ def score_fundamentals(rows):
         cash = _linear(row["CFO/ LN"], -0.25, 1.25)
         debt = (100 - _linear(row["Nợ/VCSH"], 0.0, 3.0)) if pd.notna(row["Nợ/VCSH"]) else np.nan
 
-        growth = _weighted_score([(rev, 20), (profit, 25), (eps, 25),
-                                  (roe, 15), (margin, 10), (cash, 5)])
-        value = _weighted_score([(row["P/E ngành"], 25), (row["P/B ngành"], 15),
-                                 (roe, 15), (cash, 20), (debt, 10),
-                                 (profit, 15)])
-        garp = _weighted_score([(profit, 20), (rev, 10), (eps, 10),
-                                (roe, 20), (row["PEG ngành"], 25),
-                                (cash, 15)])
+        growth_inputs = [rev, profit, eps, roe, margin, cash]
+        value_inputs = [row["P/E ngành"], row["P/B ngành"], roe, cash, debt, profit]
+        garp_inputs = [profit, rev, eps, roe, row["PEG ngành"], cash]
+        growth = (_weighted_score([(rev, 20), (profit, 25), (eps, 25),
+                                   (roe, 15), (margin, 10), (cash, 5)])
+                  if sum(pd.notna(x) for x in growth_inputs) >= 3 and
+                  sum(pd.notna(x) for x in [rev, profit, eps]) >= 2 else np.nan)
+        value = (_weighted_score([(row["P/E ngành"], 25), (row["P/B ngành"], 15),
+                                  (roe, 15), (cash, 20), (debt, 10),
+                                  (profit, 15)])
+                 if sum(pd.notna(x) for x in value_inputs) >= 3 and
+                 any(pd.notna(x) for x in [row["P/E ngành"], row["P/B ngành"]]) else np.nan)
+        garp = (_weighted_score([(profit, 20), (rev, 10), (eps, 10),
+                                 (roe, 20), (row["PEG ngành"], 25),
+                                 (cash, 15)])
+                if sum(pd.notna(x) for x in garp_inputs) >= 3 and
+                sum(pd.notna(x) for x in [rev, profit, eps]) >= 2 else np.nan)
         growth_scores.append(growth)
         value_scores.append(value)
         garp_scores.append(garp)
