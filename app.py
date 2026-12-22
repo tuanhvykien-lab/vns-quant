@@ -7,48 +7,36 @@ from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="VNS Quant 4.0", page_icon="📈", layout="wide")
 
-import os
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-SSI_BASE = "https://api.ssi.com.vn"
-
-def get_ssi_credentials():
-    try:
-        key, secret = st.secrets.get("SSI_API_KEY", ""), st.secrets.get("SSI_API_SECRET", "")
-    except Exception:
-        key, secret = "", ""
-    return key or os.getenv("SSI_API_KEY", ""), secret or os.getenv("SSI_API_SECRET", "")
-
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def get_ssi_access_token(api_key, api_secret):
-    if not api_key or not api_secret: return ""
-    try:
-        r = requests.post(SSI_BASE + "/api/v3/auth/token", json={"apiKey": api_key, "apiSecret": api_secret}, timeout=20)
-        r.raise_for_status()
-        return r.json().get("accessToken", "")
-    except Exception: return ""
-
-def ssi_headers(token):
-    return {"Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": "VNS-Quant/4.0"}
+KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
+KBS_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Accept-Language": "vi", "x-lang": "vi"}
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    """SSI official securities master first; KBS is the no-credential fallback."""
-    api_key, api_secret = get_ssi_credentials()
-    token = get_ssi_access_token(api_key, api_secret) if api_key and api_secret else ""
-    if token:
-        try:
-            by_exchange = {}
-            for board in ("HOSE", "HNX", "UPCOM"):
-                r = requests.get(SSI_BASE + "/api/v3/data/securitiesByBoard", params={"board": board}, headers=ssi_headers(token), timeout=25)
-                r.raise_for_status()
-                payload = r.json()
-                rows = payload if isinstance(payload, list) else payload.get("data", [])
-                by_exchange[board] = sorted({str(x.get("symbol", "")).strip().upper() for x in rows if isinstance(x, dict) and len(str(x.get("symbol", "")).strip()) == 3 and str(x.get("symbol", "")).strip().isalpha()})
-            symbols = sorted(set().union(*[set(v) for v in by_exchange.values()]))
-            if symbols: return symbols, [], {k: len(v) for k, v in by_exchange.items()}, "SSI FastConnect"
-        except Exception: pass
+    """Load the complete KBS public stock master and split listed stocks by exchange."""
+    try:
+        r = requests.get(KBS_BASE + "/stock/search/data", headers=KBS_HEADERS, timeout=25)
+        r.raise_for_status()
+        payload = r.json()
+        rows = payload if isinstance(payload, list) else payload.get("data", payload.get("stocks", []))
+        by_exchange = {"HOSE": set(), "HNX": set(), "UPCOM": set()}
+        for row in rows:
+            if not isinstance(row, dict): continue
+            symbol = str(row.get("symbol", row.get("sb", ""))).strip().upper()
+            exchange = str(row.get("exchange", row.get("organ_name", ""))).strip().upper()
+            if len(symbol) == 3 and symbol.isalpha():
+                if "HOSE" in exchange: by_exchange["HOSE"].add(symbol)
+                elif "HNX" in exchange: by_exchange["HNX"].add(symbol)
+                elif "UPCOM" in exchange: by_exchange["UPCOM"].add(symbol)
+        symbols = sorted(set().union(*by_exchange.values()))
+        if symbols:
+            return symbols, [], {k: len(v) for k, v in by_exchange.items()}, "KBS public stock master"
+    except Exception:
+        pass
+    # Compatibility fallback to the older per-board endpoint.
+    by_exchange, errors = {}, []
     def extract(node):
         found = set()
         if isinstance(node, dict):
@@ -59,17 +47,15 @@ def load_market_universe():
                 if isinstance(value, (dict, list)): found.update(extract(value))
         elif isinstance(node, list):
             for item in node: found.update(extract(item))
-        elif isinstance(node, str) and len(node.strip()) == 3 and node.strip().isalpha(): found.add(node.strip().upper())
         return found
-    by_exchange, errors = {}, []
     for board in ("HOSE", "HNX", "UPCOM"):
         try:
-            r = requests.get("https://kbbuddywts.kbsec.com.vn/iis-server/investment/index/" + board + "/stocks", headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=20)
-            r.raise_for_status(); by_exchange[board] = sorted(extract(r.json()))
+            r = requests.get(KBS_BASE + "/index/" + board + "/stocks", headers=KBS_HEADERS, timeout=20)
+            r.raise_for_status(); by_exchange[board] = extract(r.json())
             if not by_exchange[board]: errors.append(board)
-        except Exception: by_exchange[board] = []; errors.append(board)
-    symbols = sorted(set().union(*[set(v) for v in by_exchange.values()]))
-    return symbols, errors, {k: len(v) for k, v in by_exchange.items()}, "KBS fallback"
+        except Exception: by_exchange[board] = set(); errors.append(board)
+    symbols = sorted(set().union(*by_exchange.values()))
+    return symbols, errors, {k: len(v) for k, v in by_exchange.items()}, "KBS per-board fallback"
 
 UNIVERSE, universe_errors, universe_counts, universe_source = load_market_universe()
 st.title("📈 VNS Quant 4.0")
@@ -87,44 +73,47 @@ if auto_refresh:
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_prices(symbols):
-    """SSI daily OHLCV first, then Yahoo in small batches for missing symbols."""
+    """Public KBS daily candles first; Yahoo Finance is only a fallback."""
     frames, failed = {}, []
-    stats = {"ssi": 0, "yahoo": 0, "failed": 0}
-    api_key, api_secret = get_ssi_credentials()
-    token = get_ssi_access_token(api_key, api_secret) if api_key and api_secret else ""
-    def fetch_ssi(symbol):
+    stats = {"kbs": 0, "yahoo": 0, "failed": 0}
+    end_date = pd.Timestamp.now().normalize()
+    start_date = end_date - pd.Timedelta(days=800)
+    def fetch_kbs(symbol):
         try:
-            end = pd.Timestamp.now().normalize(); start = end - pd.Timedelta(days=800)
-            params = {"symbol": symbol, "from": start.strftime("%Y/%m/%d"), "to": end.strftime("%Y/%m/%d"), "timeFrame": "1d", "pageIndex": 1, "pageSize": 1000}
-            r = requests.get(SSI_BASE + "/api/v3/data/ohlc", params=params, headers=ssi_headers(token), timeout=25)
+            params = {"sdate": start_date.strftime("%d-%m-%Y"), "edate": end_date.strftime("%d-%m-%Y")}
+            r = requests.get(KBS_BASE + "/stocks/" + symbol + "/data_day", params=params, headers=KBS_HEADERS, timeout=25)
             r.raise_for_status(); payload = r.json()
-            rows = payload if isinstance(payload, list) else payload.get("data", [])
+            rows = payload.get("data_day", payload.get("data", [])) if isinstance(payload, dict) else payload
             if not rows: return None
-            df = pd.DataFrame(rows); lower = {str(x).lower(): x for x in df.columns}
-            date_col = lower.get("tradingdate") or lower.get("trading_date")
-            if not date_col or not all(x in lower for x in ("open", "high", "low", "close", "volume")): return None
-            df = df.rename(columns={lower["open"]: "Open", lower["high"]: "High", lower["low"]: "Low", lower["close"]: "Close", lower["volume"]: "Volume", date_col: "Date"})
-            df["Date"] = pd.to_datetime(df["Date"], errors="coerce", dayfirst=True); df = df.set_index("Date").sort_index()
+            df = pd.DataFrame(rows)
+            mapping = {"t": "Date", "o": "Open", "h": "High", "l": "Low", "c": "Close", "v": "Volume"}
+            if not all(col in df.columns for col in mapping): return None
+            df = df.rename(columns=mapping)
+            df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+            df = df.set_index("Date").sort_index()
             for col in ("Open", "High", "Low", "Close", "Volume"): df[col] = pd.to_numeric(df[col], errors="coerce")
-            df = df[["Close", "High", "Low", "Volume"]].dropna(subset=["Close"]); df = df[df["Volume"].fillna(0) > 0]
+            df = df[["Close", "High", "Low", "Volume"]].dropna(subset=["Close"])
+            df = df[df["Volume"].fillna(0) > 0]
+            # KBS normally returns actual VND prices; normalize legacy thousand-scaled values only.
+            if not df.empty and df["Close"].median() < 1000: df[["Close", "High", "Low"]] *= 1000
             return df if len(df) >= 100 else None
         except Exception: return None
-    if token:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = {pool.submit(fetch_ssi, sym): sym for sym in symbols}
-            for future in as_completed(futures):
-                sym = futures[future]; frame = future.result()
-                if frame is not None: frames[sym] = frame; stats["ssi"] += 1
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {pool.submit(fetch_kbs, sym): sym for sym in symbols}
+        for future in as_completed(futures):
+            sym = futures[future]
+            try: frame = future.result()
+            except Exception: frame = None
+            if frame is not None and not frame.empty: frames[sym] = frame; stats["kbs"] += 1
     missing = [sym for sym in symbols if sym not in frames]
     for start in range(0, len(missing), 10):
-        batch = missing[start:start + 10]; tickers = [x + ".VN" for x in batch]
+        batch = missing[start:start + 10]
         try:
-            raw = yf.download(tickers, period="2y", interval="1d", auto_adjust=True, group_by="ticker", threads=False, progress=False, timeout=30)
+            raw = yf.download([x + ".VN" for x in batch], period="2y", interval="1d", auto_adjust=True, group_by="ticker", threads=False, progress=False, timeout=30)
             if raw is None or raw.empty: failed.extend(batch); continue
             for sym in batch:
-                ticker = sym + ".VN"
                 try:
-                    frame = None
+                    ticker = sym + ".VN"; frame = None
                     if isinstance(raw.columns, pd.MultiIndex):
                         for level in range(raw.columns.nlevels):
                             if ticker in raw.columns.get_level_values(level): frame = raw.xs(ticker, axis=1, level=level, drop_level=True); break
@@ -613,7 +602,7 @@ def performance_stats(returns, periods_per_year=252 / 20):
     }
 
 st.info(
-    f"Nguồn danh sách: {universe_source} (HOSE, HNX, UPCoM); giá ưu tiên SSI FastConnect, dự phòng Yahoo Finance (.VN). "
+    f"Nguồn danh sách: {universe_source} (HOSE, HNX, UPCoM); giá ưu tiên KBS công khai, dự phòng Yahoo Finance (.VN). "
     "Bộ lọc thanh khoản: giá trị giao dịch bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. "
     "Giá trị giao dịch ước tính bằng giá đóng cửa × khối lượng từ nguồn giá. "
     "Bộ lọc và backtest là công cụ nghiên cứu, chưa xác nhận hiệu quả đầu tư."
@@ -625,8 +614,8 @@ m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
 with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_errors) or len(UNIVERSE) < 700):
     st.write(" • ".join(f"{exchange}: {count} mã" for exchange, count in universe_counts.items()))
-    st.caption(f"Nguồn danh sách: {universe_source} • SSI giá: {price_stats['ssi']} • Yahoo: {price_stats['yahoo']} • Thiếu: {price_stats['failed']}")
-    if not all(get_ssi_credentials()): st.info("Chưa cấu hình SSI API Key/Secret. Thêm SSI_API_KEY và SSI_API_SECRET trong Streamlit Secrets để bật SSI; hiện đang dùng KBS + Yahoo.")
+    st.caption(f"Nguồn danh sách: {universe_source} • KBS giá: {price_stats['kbs']} • Yahoo: {price_stats['yahoo']} • Thiếu: {price_stats['failed']}")
+    
     if universe_errors:
         st.warning("Không lấy được danh sách đầy đủ từ: " + ", ".join(universe_errors))
     if len(UNIVERSE) < 700:
@@ -755,7 +744,7 @@ else:
     st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 120P: {rs120_available}/{len(records)} mã")
 
 latest = pd.to_datetime(pd.DataFrame(records)["Ngày dữ liệu"]).max()
-st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • SSI: {price_stats['ssi']} • Yahoo: {price_stats['yahoo']} • Đủ thanh khoản ≥2 tỷ/ngày: {len(records)} mã")
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • KBS: {price_stats['kbs']} • Yahoo: {price_stats['yahoo']} • Đủ thanh khoản ≥2 tỷ/ngày: {len(records)} mã")
 
 standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
 forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
@@ -824,7 +813,7 @@ with tab1:
     - **Thời gian:** dùng tối đa 120 phiên gần nhất để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
     - **Relative Strength:** so sánh hiệu suất 120 phiên với VN-Index; đây là proxy, chưa phải RS Rating percentile chính thức của Minervini.
     - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 2 tỷ đồng/ngày.
-    - **Phạm vi:** HOSE, HNX và UPCoM. Nguồn danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên SSI, dự phòng Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
+    - **Phạm vi:** HOSE, HNX và UPCoM. Nguồn danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên KBS công khai, dự phòng Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
     - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, cần kiểm tra biểu đồ trước khi ra quyết định.
     """)
     st.write(f"Danh sách mã từ nguồn: {len(UNIVERSE)}")
