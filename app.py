@@ -91,10 +91,10 @@ def load_prices(symbols):
             df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
             df = df.set_index("Date").sort_index()
             for col in ("Open", "High", "Low", "Close", "Volume"): df[col] = pd.to_numeric(df[col], errors="coerce")
-            df = df[["Close", "High", "Low", "Volume"]].dropna(subset=["Close"])
+            df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Open", "High", "Low", "Close"])
             df = df[df["Volume"].fillna(0) > 0]
             # KBS normally returns actual VND prices; normalize legacy thousand-scaled values only.
-            if not df.empty and df["Close"].median() < 1000: df[["Close", "High", "Low"]] *= 1000
+            if not df.empty and df["Close"].median() < 1000: df[["Open", "Close", "High", "Low"]] *= 1000
             return df if len(df) >= 100 else None
         except Exception: return None
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -118,8 +118,8 @@ def load_prices(symbols):
                             if ticker in raw.columns.get_level_values(level): frame = raw.xs(ticker, axis=1, level=level, drop_level=True); break
                         if frame is None and len(batch) == 1: frame = raw.copy()
                     elif len(batch) == 1: frame = raw.copy()
-                    if frame is None or not all(x in frame.columns for x in ("Close", "High", "Low", "Volume")): failed.append(sym); continue
-                    frame = frame[["Close", "High", "Low", "Volume"]].copy()
+                    if frame is None or not all(x in frame.columns for x in ("Open", "Close", "High", "Low", "Volume")): failed.append(sym); continue
+                    frame = frame[["Open", "Close", "High", "Low", "Volume"]].copy()
                     for col in frame.columns: frame[col] = pd.to_numeric(frame[col], errors="coerce")
                     frame = frame.dropna(subset=["Close"]); frame = frame[frame["Volume"].fillna(0) > 0]
                     if len(frame) >= 100: frames[sym] = frame; stats["yahoo"] += 1
@@ -325,7 +325,7 @@ def detect_vcp(frame, rs120=np.nan):
         "volume_ratio": volume_ratio, "atr_ratio": atr_ratio,
         "tightness": tightness, "strict_trend": strict_trend,
         "early_trend": early_trend, "descending": descending,
-        "volume_dry": volume_dry, "breakout": breakout,
+        "volume_dry": volume_dry, "breakout": breakout, "contractions": contractions,
     }
 
 
@@ -426,6 +426,7 @@ def make_features(symbol, frame, market_frame=None):
         "VCP Đạt": vcp_pass, "VCP Số nhịp": vcp_info["count"],
         "VCP Độ sâu": " → ".join(f"{x:.1%}" for x in vcp_info["depths"]),
         "VCP Chi tiết nhịp": " | ".join(vcp_info["legs"]),
+        "VCP Legs Data": vcp_info["contractions"],
         "VCP Pivot": vcp_info["pivot"], "VCP Cách Pivot": vcp_info["pivot_distance"],
         "VCP Độ chặt 15P": vcp_info["tightness"], "VCP ATR ratio": vcp_info["atr_ratio"],
         "VCP Điểm co hẹp": range_points, "VCP Điểm ATR": atr_points,
@@ -851,6 +852,98 @@ with tab0:
             vcp_data.to_csv(index=False).encode("utf-8-sig"),
             "vns_quant_vcp.csv", "text/csv", key="download_vcp"
         )
+
+        st.divider()
+        st.subheader("Biểu đồ kiểm tra mô hình VCP")
+        chart_symbols = vcp_data["Mã"].dropna().astype(str).tolist()
+        selected_symbol = st.selectbox(
+            "Chọn cổ phiếu để xem biểu đồ",
+            chart_symbols,
+            key="vcp_chart_symbol"
+        )
+        chart_frame = price_map.get(selected_symbol)
+        if chart_frame is None or chart_frame.empty:
+            st.warning("Không có dữ liệu giá để vẽ biểu đồ cho mã này.")
+        else:
+            import plotly.graph_objects as go
+            from plotly.subplots import make_subplots
+
+            chart_data = chart_frame.tail(180).copy()
+            chart_data["MA50"] = chart_frame["Close"].rolling(50).mean().reindex(chart_data.index)
+            chart_data["MA150"] = chart_frame["Close"].rolling(150).mean().reindex(chart_data.index)
+            chart_data["MA200"] = chart_frame["Close"].rolling(200).mean().reindex(chart_data.index)
+            chart_vcp = detect_vcp(chart_frame)
+            fig = make_subplots(
+                rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04,
+                row_heights=[0.72, 0.28]
+            )
+            fig.add_trace(go.Candlestick(
+                x=chart_data.index, open=chart_data["Open"], high=chart_data["High"],
+                low=chart_data["Low"], close=chart_data["Close"], name="Giá"
+            ), row=1, col=1)
+            for ma_name, ma_color in [("MA50", "#f59e0b"), ("MA150", "#3b82f6"), ("MA200", "#a855f7")]:
+                fig.add_trace(go.Scatter(
+                    x=chart_data.index, y=chart_data[ma_name], mode="lines",
+                    name=ma_name, line={"width": 1.3, "color": ma_color}
+                ), row=1, col=1)
+            if pd.notna(chart_vcp.get("pivot")):
+                fig.add_hline(
+                    y=float(chart_vcp["pivot"]), line_dash="dash",
+                    line_color="#d97706", annotation_text="Pivot",
+                    row=1, col=1
+                )
+            contractions = chart_vcp.get("contractions", [])
+            peak_x, peak_y, trough_x, trough_y = [], [], [], []
+            for i, leg in enumerate(contractions, start=1):
+                peak_x.append(leg["peak_date"]); peak_y.append(leg["peak"])
+                trough_x.append(leg["trough_date"]); trough_y.append(leg["trough"])
+            if peak_x:
+                fig.add_trace(go.Scatter(
+                    x=peak_x, y=peak_y, mode="markers+text",
+                    text=[f"Đỉnh N{i}" for i in range(1, len(peak_x)+1)],
+                    textposition="top center", name="Đỉnh nhịp",
+                    marker={"symbol": "triangle-down", "size": 10, "color": "#dc2626"}
+                ), row=1, col=1)
+                fig.add_trace(go.Scatter(
+                    x=trough_x, y=trough_y, mode="markers+text",
+                    text=[f"Đáy N{i}" for i in range(1, len(trough_x)+1)],
+                    textposition="bottom center", name="Đáy nhịp",
+                    marker={"symbol": "triangle-up", "size": 10, "color": "#16a34a"}
+                ), row=1, col=1)
+            fig.add_trace(go.Bar(
+                x=chart_data.index, y=chart_data["Volume"], name="Khối lượng",
+                marker_color="#64748b"
+            ), row=2, col=1)
+            fig.update_layout(
+                title=f"{selected_symbol} • {chart_vcp['label']}",
+                height=760, xaxis_rangeslider_visible=False,
+                legend_orientation="h", legend_y=1.02,
+                margin={"l": 10, "r": 10, "t": 75, "b": 10},
+                hovermode="x unified"
+            )
+            fig.update_yaxes(title_text="Giá (VND)", row=1, col=1)
+            fig.update_yaxes(title_text="Khối lượng", row=2, col=1)
+            st.plotly_chart(fig, use_container_width=True)
+            if contractions:
+                leg_table = pd.DataFrame([{
+                    "Nhịp": f"N{i+1}",
+                    "Ngày đỉnh": pd.to_datetime(x["peak_date"]).strftime("%d/%m/%Y"),
+                    "Giá đỉnh": x["peak"],
+                    "Ngày đáy": pd.to_datetime(x["trough_date"]).strftime("%d/%m/%Y"),
+                    "Giá đáy": x["trough"],
+                    "Biên độ co hẹp": x["depth"],
+                    "Thời gian (phiên)": x["duration"]
+                } for i, x in enumerate(contractions)])
+                st.dataframe(
+                    leg_table.style.format({
+                        "Giá đỉnh": "{:,.0f}", "Giá đáy": "{:,.0f}",
+                        "Biên độ co hẹp": "{:.1%}"
+                    }),
+                    use_container_width=True, hide_index=True
+                )
+            else:
+                st.info("Thuật toán chưa xác nhận được nhịp co hẹp hoàn chỉnh cho mã này.")
+
 
 with tab1:
     st.markdown("""
