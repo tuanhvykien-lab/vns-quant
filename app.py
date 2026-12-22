@@ -773,17 +773,19 @@ def get_fireant_token():
 
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_fundamental_snapshot(token):
+def load_fundamental_snapshot(token, symbols):
     rows, error = fetch_fireant_financials(token)
     if not rows:
         return pd.DataFrame(), error
+    allowed = set(symbols)
+    rows = [row for row in rows if str(row.get("symbol", "")).strip().upper() in allowed]
     return score_fundamentals(rows), ""
 
 
 fireant_token = get_fireant_token()
 if fireant_token:
     with st.spinner("Đang tải BCTC và tính điểm Growth / Value / GARP…"):
-        fundamental_scores, fundamental_error = load_fundamental_snapshot(fireant_token)
+        fundamental_scores, fundamental_error = load_fundamental_snapshot(fireant_token, tuple(UNIVERSE))
 else:
     fundamental_scores, fundamental_error = pd.DataFrame(), "Chưa cấu hình FIREANT_ACCESS_TOKEN trong Streamlit Secrets."
 
