@@ -156,39 +156,58 @@ def detect_vcp(frame, rs120=np.nan):
     if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
         return empty
 
-    # Confirmed local swing points; use a 7-session neighborhood to reduce noisy pivots.
+    # Identify confirmed local swing highs/lows, then measure each pullback
+    # strictly from its own peak to the following trough (never low-to-low or
+    # by mixing unrelated local fluctuations).
     swings = []
-    for i in range(3, len(data) - 3):
-        is_high = high.iloc[i] >= high.iloc[i-3:i+4].max()
-        is_low = low.iloc[i] <= low.iloc[i-3:i+4].min()
+    swing_window = 3  # 7-session confirmation window
+    for i in range(swing_window, len(data) - swing_window):
+        hi_window = high.iloc[i-swing_window:i+swing_window+1]
+        lo_window = low.iloc[i-swing_window:i+swing_window+1]
+        is_high = high.iloc[i] >= hi_window.max()
+        is_low = low.iloc[i] <= lo_window.min()
         if is_high and not is_low:
             swings.append((i, "H", float(high.iloc[i])))
         elif is_low and not is_high:
             swings.append((i, "L", float(low.iloc[i])))
+
+    # Collapse consecutive pivots of the same type to the most extreme one.
     alternating = []
     for point in swings:
         if alternating and alternating[-1][1] == point[1]:
-            if ((point[1] == "H" and point[2] > alternating[-1][2]) or
-                    (point[1] == "L" and point[2] < alternating[-1][2])):
+            prev = alternating[-1]
+            more_extreme = (
+                point[2] > prev[2] if point[1] == "H" else point[2] < prev[2]
+            )
+            if more_extreme:
                 alternating[-1] = point
         else:
             alternating.append(point)
 
+    # A contraction is a confirmed H -> subsequent L leg. Keep its dates,
+    # duration and exact peak-to-trough percentage for auditability.
     contractions = []
     for j in range(len(alternating) - 1):
         peak, trough = alternating[j], alternating[j + 1]
-        if peak[1] == "H" and trough[1] == "L" and peak[2] > 0:
-            depth = (peak[2] - trough[2]) / peak[2]
-            if 0.015 <= depth <= 0.45:
-                contractions.append({
-                    "peak_i": peak[0], "trough_i": trough[0],
-                    "peak": peak[2], "trough": trough[2], "depth": float(depth)
-                })
+        if peak[1] != "H" or trough[1] != "L" or trough[0] <= peak[0] or peak[2] <= 0:
+            continue
+        duration = trough[0] - peak[0]
+        depth = (peak[2] - trough[2]) / peak[2]
+        if 0.015 <= depth <= 0.45 and 3 <= duration <= 45:
+            contractions.append({
+                "peak_i": peak[0], "trough_i": trough[0],
+                "peak_date": data.index[peak[0]], "trough_date": data.index[trough[0]],
+                "peak": peak[2], "trough": trough[2],
+                "duration": int(duration), "depth": float(depth)
+            })
+
+    # Use only the latest completed pullbacks in chronological order.
     contractions = contractions[-4:]
     depths = [x["depth"] for x in contractions]
     count = len(depths)
+    # VCP contractions must become smaller in sequence; no 15% expansion allowance.
     descending = bool(
-        count >= 2 and all(depths[k] <= depths[k-1] * 1.15
+        count >= 2 and all(depths[k] < depths[k-1]
                             for k in range(1, count))
     )
     if count:
