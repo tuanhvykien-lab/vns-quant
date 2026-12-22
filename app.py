@@ -150,7 +150,7 @@ def detect_vcp(frame, rs120=np.nan):
         "pivot": np.nan, "pivot_distance": np.nan, "volume_ratio": np.nan,
         "atr_ratio": np.nan, "tightness": np.nan, "strict_trend": False,
         "early_trend": False, "descending": False, "volume_dry": False,
-        "breakout": False,
+        "breakout": False, "contractions": [],
     }
     if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
         return empty
