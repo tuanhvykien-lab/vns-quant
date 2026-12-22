@@ -141,13 +141,13 @@ def safe_zscore(series):
 
 def detect_vcp(frame, rs120=np.nan):
     """Detect strict and forming Minervini-style VCP setups from the latest 60-120 sessions."""
-    data = frame.tail(120).copy()
+    data = frame.tail(126).copy()  # khoảng 6 tháng giao dịch
     close = pd.to_numeric(data["Close"], errors="coerce")
     high = pd.to_numeric(data["High"], errors="coerce")
     low = pd.to_numeric(data["Low"], errors="coerce")
     volume = pd.to_numeric(data["Volume"], errors="coerce").fillna(0)
     empty = {
-        "label": "Không đạt VCP", "score": 0.0, "count": 0, "depths": [],
+        "label": "Không đạt VCP", "score": 0.0, "count": 0, "depths": [], "legs": [],
         "pivot": np.nan, "pivot_distance": np.nan, "volume_ratio": np.nan,
         "atr_ratio": np.nan, "tightness": np.nan, "strict_trend": False,
         "early_trend": False, "descending": False, "volume_dry": False,
@@ -156,36 +156,55 @@ def detect_vcp(frame, rs120=np.nan):
     if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
         return empty
 
-    # Identify confirmed local swing highs/lows, then measure each pullback
-    # strictly from its own peak to the following trough (never low-to-low or
-    # by mixing unrelated local fluctuations).
-    swings = []
-    swing_window = 3  # 7-session confirmation window
-    for i in range(swing_window, len(data) - swing_window):
-        hi_window = high.iloc[i-swing_window:i+swing_window+1]
-        lo_window = low.iloc[i-swing_window:i+swing_window+1]
-        is_high = high.iloc[i] >= hi_window.max()
-        is_low = low.iloc[i] <= lo_window.min()
-        if is_high and not is_low:
-            swings.append((i, "H", float(high.iloc[i])))
-        elif is_low and not is_high:
-            swings.append((i, "L", float(low.iloc[i])))
+    # ZigZag pivots: confirm a swing only after price reverses by 3%.
+    # This avoids treating every 7-session fluctuation as a separate VCP leg.
+    reversal = 0.03
+    pivots = []
+    direction = 0  # 1 = rising leg (track high), -1 = falling leg (track low)
+    candidate_high = (0, float(high.iloc[0]))
+    candidate_low = (0, float(low.iloc[0]))
 
-    # Collapse consecutive pivots of the same type to the most extreme one.
+    for i in range(1, len(data)):
+        hi, lo = float(high.iloc[i]), float(low.iloc[i])
+        if hi > candidate_high[1]:
+            candidate_high = (i, hi)
+        if lo < candidate_low[1]:
+            candidate_low = (i, lo)
+
+        if direction == 0:
+            if candidate_high[1] > 0 and lo <= candidate_high[1] * (1 - reversal):
+                pivots.append((candidate_high[0], "H", candidate_high[1]))
+                direction = -1
+                candidate_low = (i, lo)
+            elif candidate_low[1] > 0 and hi >= candidate_low[1] * (1 + reversal):
+                pivots.append((candidate_low[0], "L", candidate_low[1]))
+                direction = 1
+                candidate_high = (i, hi)
+        elif direction == 1:
+            if hi > candidate_high[1]:
+                candidate_high = (i, hi)
+            if candidate_high[1] > 0 and lo <= candidate_high[1] * (1 - reversal):
+                pivots.append((candidate_high[0], "H", candidate_high[1]))
+                direction = -1
+                candidate_low = (i, lo)
+        else:
+            if lo < candidate_low[1]:
+                candidate_low = (i, lo)
+            if candidate_low[1] > 0 and hi >= candidate_low[1] * (1 + reversal):
+                pivots.append((candidate_low[0], "L", candidate_low[1]))
+                direction = 1
+                candidate_high = (i, hi)
+
+    # Keep pivots alternating and measure only completed peak -> next trough legs.
     alternating = []
-    for point in swings:
+    for point in pivots:
         if alternating and alternating[-1][1] == point[1]:
             prev = alternating[-1]
-            more_extreme = (
-                point[2] > prev[2] if point[1] == "H" else point[2] < prev[2]
-            )
-            if more_extreme:
+            if (point[2] > prev[2] if point[1] == "H" else point[2] < prev[2]):
                 alternating[-1] = point
         else:
             alternating.append(point)
 
-    # A contraction is a confirmed H -> subsequent L leg. Keep its dates,
-    # duration and exact peak-to-trough percentage for auditability.
     contractions = []
     for j in range(len(alternating) - 1):
         peak, trough = alternating[j], alternating[j + 1]
@@ -193,7 +212,7 @@ def detect_vcp(frame, rs120=np.nan):
             continue
         duration = trough[0] - peak[0]
         depth = (peak[2] - trough[2]) / peak[2]
-        if 0.015 <= depth <= 0.45 and 3 <= duration <= 45:
+        if 0.02 <= depth <= 0.45 and 3 <= duration <= 60:
             contractions.append({
                 "peak_i": peak[0], "trough_i": trough[0],
                 "peak_date": data.index[peak[0]], "trough_date": data.index[trough[0]],
@@ -201,14 +220,15 @@ def detect_vcp(frame, rs120=np.nan):
                 "duration": int(duration), "depth": float(depth)
             })
 
-    # Use only the latest completed pullbacks in chronological order.
     contractions = contractions[-4:]
     depths = [x["depth"] for x in contractions]
     count = len(depths)
-    # VCP contractions must become smaller in sequence; no 15% expansion allowance.
     descending = bool(
-        count >= 2 and all(depths[k] < depths[k-1]
-                            for k in range(1, count))
+        count >= 2 and all(depths[k] < depths[k-1] for k in range(1, count))
+    )
+    leg_details = [
+        f"N{i+1}: {x['peak']:,.0f}→{x['trough']:,.0f} ({x['depth']:.1%}, {x['duration']} phiên)"
+        for i, x in enumerate(contractions)
     )
     if count:
         last = contractions[-1]
@@ -301,7 +321,7 @@ def detect_vcp(frame, rs120=np.nan):
     label = "VCP chuẩn" if strict else ("VCP đang hình thành" if forming else "Không đạt VCP")
 
     return {
-        "label": label, "score": score, "count": count, "depths": depths,
+        "label": label, "score": score, "count": count, "depths": depths, "legs": leg_details,
         "pivot": pivot, "pivot_distance": pivot_distance,
         "volume_ratio": volume_ratio, "atr_ratio": atr_ratio,
         "tightness": tightness, "strict_trend": strict_trend,
@@ -406,6 +426,7 @@ def make_features(symbol, frame, market_frame=None):
         "VCP Score": vcp_score, "VCP": vcp_label,
         "VCP Đạt": vcp_pass, "VCP Số nhịp": vcp_info["count"],
         "VCP Độ sâu": " → ".join(f"{x:.1%}" for x in vcp_info["depths"]),
+        "VCP Chi tiết nhịp": " | ".join(vcp_info["legs"]),
         "VCP Pivot": vcp_info["pivot"], "VCP Cách Pivot": vcp_info["pivot_distance"],
         "VCP Độ chặt 15P": vcp_info["tightness"], "VCP ATR ratio": vcp_info["atr_ratio"],
         "VCP Điểm co hẹp": range_points, "VCP Điểm ATR": atr_points,
@@ -797,7 +818,7 @@ with tab0:
     else:
         cols = [
             "Mã", "Giá", "VCP Số nhịp", "VCP Độ sâu",
-            "VCP Pivot", "VCP Cách Pivot", "VCP Độ chặt 15P",
+            "VCP Pivot", "VCP Cách Pivot", "VCP Độ sâu", "VCP Chi tiết nhịp", "VCP Độ chặt 15P",
             "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
         ]
 
