@@ -716,6 +716,7 @@ vcp_data = pd.DataFrame(records)
 vcp_data = vcp_data[vcp_data["VCP"].isin(["VCP chuẩn", "VCP đang hình thành"])].copy()
 vcp_data = vcp_data.sort_values(
     ["VCP", "VCP Score", "Relative Strength 120P", "GTGD TB 20P"],
+    key=lambda col: col.map({"VCP chuẩn": 0, "VCP đang hình thành": 1}) if col.name == "VCP" else col,
     ascending=[True, False, False, False],
     na_position="last",
 ).reset_index(drop=True)
@@ -752,19 +753,38 @@ with tab0:
         st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
     else:
         cols = [
-            "Mã", "Giá", "VCP", "VCP Số nhịp", "VCP Độ sâu",
+            "Mã", "Giá", "VCP Số nhịp", "VCP Độ sâu",
             "VCP Pivot", "VCP Cách Pivot", "VCP Độ chặt 15P",
             "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
         ]
-        view = vcp_data[cols].copy()
-        view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-        view["VCP Pivot"] = view["VCP Pivot"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-        for col in ["VCP Cách Pivot", "VCP Độ chặt 15P", "VCP Tỷ lệ KL", "Relative Strength 120P"]:
-            view[col] = view[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
-        view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
-        st.dataframe(view, use_container_width=True, hide_index=True)
+
+        def show_vcp_group(group, heading, explanation):
+            st.markdown(f"**{heading}**")
+            st.caption(explanation)
+            if group.empty:
+                st.info("Chưa có mã nào thuộc nhóm này ở lần cập nhật hiện tại.")
+                return
+            view = group[cols].copy()
+            view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            view["VCP Pivot"] = view["VCP Pivot"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            for col in ["VCP Cách Pivot", "VCP Độ chặt 15P", "VCP Tỷ lệ KL", "Relative Strength 120P"]:
+                view[col] = view[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+            view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            st.dataframe(view, use_container_width=True, hide_index=True)
+
+        standard = vcp_data[vcp_data["VCP"] == "VCP chuẩn"].copy()
+        forming = vcp_data[vcp_data["VCP"] == "VCP đang hình thành"].copy()
+        show_vcp_group(
+            standard, "VCP CHUẨN",
+            "Mẫu hình đạt bộ điều kiện nghiêm ngặt hơn; ưu tiên theo dõi điểm pivot và tín hiệu breakout."
+        )
+        st.divider()
+        show_vcp_group(
+            forming, "VCP ĐANG HÌNH THÀNH",
+            "Mẫu hình co hẹp sớm, chưa xác nhận đầy đủ như VCP chuẩn; đưa vào danh sách theo dõi, không xem là tín hiệu mua."
+        )
         st.download_button(
-            "Tải danh sách VCP CSV",
+            "Tải danh sách tổng hợp VCP CSV",
             vcp_data.to_csv(index=False).encode("utf-8-sig"),
             "vns_quant_vcp.csv", "text/csv", key="download_vcp"
         )
