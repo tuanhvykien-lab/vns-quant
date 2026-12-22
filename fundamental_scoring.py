@@ -29,7 +29,9 @@ def _value(values, *keys):
     lookup = {str(k).lower(): v for k, v in values.items()}
     for key in keys:
         if key.lower() in lookup:
-            return _as_float(lookup[key.lower()])
+            value = _as_float(lookup[key.lower()])
+            if pd.notna(value):
+                return value
     return np.nan
 
 
