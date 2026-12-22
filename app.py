@@ -614,7 +614,7 @@ m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
 m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
 with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_errors) or len(UNIVERSE) < 700):
     st.write(" • ".join(f"{exchange}: {count} mã" for exchange, count in universe_counts.items()))
-    st.caption(f"Nguồn danh sách: {universe_source} • KBS giá: {price_stats['kbs']} • Yahoo: {price_stats['yahoo']} • Thiếu: {price_stats['failed']}")
+    st.caption(f"Nguồn danh sách: {universe_source}. Thống kê tải giá sẽ hiển thị sau khi hoàn tất tải dữ liệu.")
     
     if universe_errors:
         st.warning("Không lấy được danh sách đầy đủ từ: " + ", ".join(universe_errors))
