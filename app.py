@@ -254,7 +254,7 @@ def detect_vcp(frame, rs120=np.nan):
     prior_low = float(low.iloc[prior_start:first_peak_i + 1].min())
     first_peak = float(contractions[0]["peak"]) if contractions else np.nan
     prior_advance = first_peak / prior_low - 1 if prior_low > 0 and pd.notna(first_peak) else 0.0
-    prior_uptrend = bool(prior_advance >= 0.08)
+    prior_uptrend = bool(prior_advance >= 0.30)
 
     vol_base = float(volume.tail(50).mean()) if len(volume) >= 50 else float(volume.mean())
     vol_ref = prior_vol if pd.notna(prior_vol) and prior_vol > 0 else vol_base
