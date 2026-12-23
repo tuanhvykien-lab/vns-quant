@@ -819,7 +819,7 @@ breakout_count = int(vcp_data["VCP Breakout mới"].fillna(False).sum())
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("VCP chuẩn", standard_count)
 c2.metric("VCP đang hình thành", forming_count)
-c3.metric("Đang breakout", breakout_count)
+c3.metric("VCP vừa breakout (10P)", breakout_count)
 c4.metric("Tổng mã đạt VCP", len(vcp_data))
 
 tab0, tab1, tab2 = st.tabs(["🔎 Bộ lọc VCP", "📖 Phương pháp VCP", "🧪 Backtest"])
@@ -836,7 +836,9 @@ with tab0:
         cols = [
             "Mã", "Giá", "VCP Số nhịp", "VCP Độ sâu",
             "VCP Pivot", "VCP Cách Pivot", "VCP Chi tiết nhịp", "VCP Độ chặt 15P",
-            "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
+            "VCP Tỷ lệ KL", "VCP Breakout cách đây (phiên)", "VCP Ngày breakout",
+            "VCP Giá pivot breakout", "VCP KL ngày breakout",
+            "Relative Strength 120P", "GTGD TB 20P"
         ]
 
         def show_vcp_group(group, heading, explanation):
@@ -848,6 +850,10 @@ with tab0:
             view = group[cols].copy()
             view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
             view["VCP Pivot"] = view["VCP Pivot"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            view["VCP Giá pivot breakout"] = view["VCP Giá pivot breakout"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            view["VCP KL ngày breakout"] = view["VCP KL ngày breakout"].map(lambda x: f"{x:.2f}x" if pd.notna(x) else "—")
+            view["VCP Ngày breakout"] = pd.to_datetime(view["VCP Ngày breakout"], errors="coerce").dt.strftime("%d/%m/%Y").fillna("—")
+            view["VCP Breakout cách đây (phiên)"] = view["VCP Breakout cách đây (phiên)"].map(lambda x: f"{int(x)}" if pd.notna(x) else "—")
             for col in ["VCP Cách Pivot", "VCP Độ chặt 15P", "VCP Tỷ lệ KL", "Relative Strength 120P"]:
                 view[col] = view[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
             view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
@@ -970,8 +976,9 @@ with tab0:
 
 with tab1:
     st.markdown("""
-    **VCP theo Mark Minervini — hai trạng thái:**
+    **VCP theo Mark Minervini — ba trạng thái:**
 
+    - **VCP vừa breakout:** trong 10 phiên gần nhất, cổ phiếu đã có VCP chuẩn trước phiên vượt Pivot, đóng cửa vượt Pivot với khối lượng ít nhất 1,4 lần bình quân 50 phiên; giá hiện vẫn trên Pivot và không cao hơn Pivot quá 10%.
     - **VCP chuẩn:** xu hướng kiểu Trend Template (giá trên MA50, MA50 trên MA150, MA150 trên MA200, MA200 đi lên; giá nằm trong vùng 25% so với đỉnh 52 tuần và cao hơn ít nhất 25% so với đáy 52 tuần), tối thiểu 2 nhịp co hẹp giảm dần, khối lượng co lại, nền 15 phiên chặt không quá 8%, giá cách Pivot không quá 8%.
     - **VCP đang hình thành:** xu hướng tăng sớm hơn, tối thiểu 2 nhịp co hẹp giảm dần, độ chặt tối đa 12%, có dấu hiệu cạn cung qua volume hoặc ATR và ở gần Pivot.
     - **Pivot:** đỉnh của nhịp co hẹp cuối; breakout được đánh dấu riêng khi giá vượt Pivot không quá 5% với khối lượng phiên ít nhất 1,4 lần trung bình 50 phiên.
