@@ -155,94 +155,86 @@ def detect_vcp(frame, rs120=np.nan):
     if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
         return empty
 
-    # Build alternating confirmed swing points. A reversal of 3% confirms a pivot.
-    pivots = []
-    mode = 0
-    hi_i, hi = 0, float(high.iloc[0])
-    lo_i, lo = 0, float(low.iloc[0])
-    for i in range(1, len(data)):
-        h, l = float(high.iloc[i]), float(low.iloc[i])
-        if mode == 0:
-            if h >= hi:
-                hi_i, hi = i, h
-            if l <= lo:
-                lo_i, lo = i, l
-            if hi > 0 and l <= hi * 0.97:
-                pivots.append((hi_i, "H", hi))
-                mode = -1
-                lo_i, lo = i, l
-            elif lo > 0 and h >= lo * 1.03:
-                pivots.append((lo_i, "L", lo))
-                mode = 1
-                hi_i, hi = i, h
-        elif mode == 1:
-            if h >= hi:
-                hi_i, hi = i, h
-            if hi > 0 and l <= hi * 0.97:
-                pivots.append((hi_i, "H", hi))
-                mode = -1
-                lo_i, lo = i, l
-        else:
-            if l <= lo:
-                lo_i, lo = i, l
-            if lo > 0 and h >= lo * 1.03:
-                pivots.append((lo_i, "L", lo))
-                mode = 1
-                hi_i, hi = i, h
+    # Detect 5-session local swing pivots. This is deliberately more sensitive
+    # than a fixed 3% ZigZag so shallow T3/T4 contractions are not discarded.
+    swings = []
+    swing_window = 2
+    for i in range(swing_window, len(data) - swing_window):
+        hi_window = high.iloc[i-swing_window:i+swing_window+1]
+        lo_window = low.iloc[i-swing_window:i+swing_window+1]
+        is_high = high.iloc[i] >= hi_window.max()
+        is_low = low.iloc[i] <= lo_window.min()
+        if is_high and not is_low:
+            swings.append((i, "H", float(high.iloc[i])))
+        elif is_low and not is_high:
+            swings.append((i, "L", float(low.iloc[i])))
 
+    # Collapse consecutive pivots of the same type to the most extreme point.
     alternating = []
-    for p in pivots:
-        if alternating and alternating[-1][1] == p[1]:
-            old = alternating[-1]
-            if (p[2] > old[2] if p[1] == "H" else p[2] < old[2]):
-                alternating[-1] = p
+    for point in swings:
+        if alternating and alternating[-1][1] == point[1]:
+            prev = alternating[-1]
+            if (point[2] > prev[2] if point[1] == "H" else point[2] < prev[2]):
+                alternating[-1] = point
         else:
-            alternating.append(p)
+            alternating.append(point)
 
-    # A contraction is valid only when a meaningful rebound separates it
-    # from the next pullback. This rejects continuous sell-offs / random zigzags.
-    raw = []
-    for j in range(len(alternating) - 1):
-        a, b = alternating[j], alternating[j + 1]
-        if a[1] == "H" and b[1] == "L" and b[0] > a[0] and a[2] > 0:
-            depth = (a[2] - b[2]) / a[2]
-            duration = b[0] - a[0]
-            if 0.025 <= depth <= 0.35 and 3 <= duration <= 45:
-                raw.append({
-                    "peak_i": a[0], "trough_i": b[0],
-                    "peak_date": data.index[a[0]], "trough_date": data.index[b[0]],
-                    "peak": a[2], "trough": b[2],
-                    "duration": int(duration), "depth": float(depth),
-                    "rebound_ok": False,
-                })
-
-    # Keep only pullbacks followed by a rebound of at least 3% and 50% of
-    # the preceding pullback depth, before another peak can start a new leg.
+    # Completed contractions: each H -> following L must be followed by a
+    # meaningful recovery before another contraction can be counted.
     contractions = []
-    for j, leg in enumerate(raw):
-        next_high = None
-        for p in alternating:
-            if p[0] > leg["trough_i"] and p[1] == "H":
-                next_high = p
-                break
-        if next_high is None:
-            # Latest leg may still be forming; retain it only if price has
-            # already recovered enough from its trough.
-            recovery = (float(high.iloc[-1]) - leg["trough"]) / leg["trough"]
-            rebound_ok = recovery >= max(0.02, leg["depth"] * 0.30)
-        else:
-            recovery = (next_high[2] - leg["trough"]) / leg["trough"]
-            rebound_ok = recovery >= max(0.03, leg["depth"] * 0.50)
-        leg["rebound_ok"] = bool(rebound_ok)
-        if rebound_ok:
-            contractions.append(leg)
+    for j in range(len(alternating) - 2):
+        peak, trough, rebound = alternating[j:j+3]
+        if peak[1] != "H" or trough[1] != "L" or rebound[1] != "H":
+            continue
+        if not (peak[0] < trough[0] < rebound[0]) or peak[2] <= 0:
+            continue
+        depth = (peak[2] - trough[2]) / peak[2]
+        duration = trough[0] - peak[0]
+        recovery = (rebound[2] - trough[2]) / trough[2] if trough[2] > 0 else 0
+        if 0.015 <= depth <= 0.40 and 2 <= duration <= 60 and recovery >= 0.015:
+            contractions.append({
+                "peak_i": peak[0], "trough_i": trough[0],
+                "peak_date": data.index[peak[0]], "trough_date": data.index[trough[0]],
+                "peak": peak[2], "trough": trough[2],
+                "duration": int(duration), "depth": float(depth),
+                "status": "Hoàn thành",
+            })
+
+    # Include the latest live H -> current low pullback even though it has not
+    # rebounded yet. This is essential for identifying a VCP still forming.
+    last_high = next((p for p in reversed(alternating) if p[1] == "H"), None)
+    if last_high is not None:
+        later_highs = [p for p in alternating if p[1] == "H" and p[0] > last_high[0]]
+        active_start = last_high[0]
+        active_low_i = active_start + int(np.argmin(low.iloc[active_start:].to_numpy()))
+        active_low = float(low.iloc[active_low_i])
+        active_depth = (last_high[2] - active_low) / last_high[2] if last_high[2] > 0 else 0
+        active_duration = active_low_i - active_start
+        last_completed_trough_i = contractions[-1]["trough_i"] if contractions else -1
+        if (not later_highs and active_start > last_completed_trough_i
+                and 0.015 <= active_depth <= 0.40 and 2 <= active_duration <= 60):
+            # Avoid duplicating the same H-L leg already recorded as completed.
+            duplicate = bool(contractions and contractions[-1]["peak_i"] == active_start)
+            if not duplicate:
+                contractions.append({
+                    "peak_i": active_start, "trough_i": active_low_i,
+                    "peak_date": data.index[active_start], "trough_date": data.index[active_low_i],
+                    "peak": float(last_high[2]), "trough": active_low,
+                    "duration": int(active_duration), "depth": float(active_depth),
+                    "status": "Đang hình thành",
+                })
 
     contractions = contractions[-4:]
     depths = [x["depth"] for x in contractions]
     count = len(depths)
+    # A small tolerance is allowed for forming patterns; strict VCP remains
+    # required to contract monotonically.
     descending = bool(count >= 2 and all(depths[k] < depths[k-1] for k in range(1, count)))
+    forming_descending = bool(
+        count >= 2 and all(depths[k] <= depths[k-1] * 1.25 for k in range(1, count))
+    )
     legs = [
-        f"N{i+1}: {x['peak']:,.0f}→{x['trough']:,.0f} ({x['depth']:.1%}, {x['duration']} phiên)"
+        f"N{i+1}: {x['peak']:,.0f}→{x['trough']:,.0f} ({x['depth']:.1%}, {x['duration']} phiên, {x.get('status', 'Hoàn thành')})"
         for i, x in enumerate(contractions)
     ]
 
@@ -293,11 +285,6 @@ def detect_vcp(frame, rs120=np.nan):
     strict = bool(prior_uptrend and strict_trend and descending and count >= 3 and recent_final and volume_dry and tightness <= 0.07 and near_pivot)
     # Early-forming VCP is a watchlist setup, so use wider tolerances than strict VCP.
     forming_age = final_age <= 45
-    forming_descending = bool(
-        count >= 2 and all(
-            depths[k] <= depths[k-1] * 1.25 for k in range(1, count)
-        )
-    )
     forming = bool(
         prior_uptrend and early_trend and count >= 2 and forming_age
         and forming_descending and tightness <= 0.22
