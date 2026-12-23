@@ -373,10 +373,41 @@ def make_features(symbol, frame, market_frame=None):
         rs60 = ret60 - market_ret60 if pd.notna(market_ret60) else np.nan
         rs120 = ret120 - market_ret120 if pd.notna(market_ret120) else np.nan
 
-    # Mark Minervini VCP detector: strict setup and early-forming setup.
+    # Detect the current VCP setup, then look back for a confirmed base
+    # that broke out during the last 10 completed sessions.
     vcp_info = detect_vcp(frame, rs120)
-    vcp_score = vcp_info["score"]
     vcp_label = vcp_info["label"]
+    recent_breakout = None
+    lookback_sessions = min(10, len(frame) - 150)
+    for days_ago in range(1, max(1, lookback_sessions) + 1):
+        breakout_i = len(frame) - days_ago
+        if breakout_i < 151:
+            continue
+        base_frame = frame.iloc[:breakout_i]
+        base_info = detect_vcp(base_frame)
+        if base_info["label"] != "VCP chuẩn" or pd.isna(base_info.get("pivot")):
+            continue
+        pivot_level = float(base_info["pivot"])
+        breakout_close = float(c.iloc[breakout_i])
+        prior_close = float(c.iloc[breakout_i - 1])
+        breakout_volume = float(v.iloc[breakout_i])
+        prior_avg50 = float(v.iloc[max(0, breakout_i - 50):breakout_i].mean())
+        crossed_pivot = prior_close <= pivot_level and breakout_close > pivot_level
+        volume_confirmed = prior_avg50 > 0 and breakout_volume >= 1.4 * prior_avg50
+        if crossed_pivot and volume_confirmed:
+            current_price = float(c.iloc[-1])
+            # Keep only breakouts that remain valid: price has not fallen back
+            # below the pivot and is not excessively extended from it.
+            if pivot_level <= current_price <= pivot_level * 1.10:
+                recent_breakout = {
+                    "pivot": pivot_level,
+                    "age": int(days_ago),
+                    "breakout_date": c.index[breakout_i],
+                    "breakout_volume_ratio": breakout_volume / prior_avg50,
+                }
+                break
+    if recent_breakout is not None:
+        vcp_label = "VCP vừa breakout"
     vcp_pass = vcp_label == "VCP chuẩn"
     vcp_ranges = vcp_info["depths"]
     vcp_atrs = [vcp_info["atr_ratio"]] if pd.notna(vcp_info["atr_ratio"]) else []
@@ -403,8 +434,13 @@ def make_features(symbol, frame, market_frame=None):
         "Relative Strength 20P": rs20, "Relative Strength 60P": rs60, "Relative Strength 120P": rs120,
         "Risk-adjusted Momentum": (0.5 * ret20 / max(vol20, 0.01) + 0.5 * ret60 / max(vol60, 0.01)),
         "Signal Stability": signal_stability,
-        "VCP Score": vcp_score, "VCP": vcp_label,
-        "VCP Đạt": vcp_pass, "VCP Số nhịp": vcp_info["count"],
+        "VCP Score": vcp_info["score"], "VCP": vcp_label,
+        "VCP Đạt": vcp_label == "VCP chuẩn", "VCP Số nhịp": vcp_info["count"],
+        "VCP Breakout mới": recent_breakout is not None,
+        "VCP Breakout cách đây (phiên)": recent_breakout["age"] if recent_breakout else np.nan,
+        "VCP Ngày breakout": recent_breakout["breakout_date"] if recent_breakout else pd.NaT,
+        "VCP Giá pivot breakout": recent_breakout["pivot"] if recent_breakout else np.nan,
+        "VCP KL ngày breakout": recent_breakout["breakout_volume_ratio"] if recent_breakout else np.nan,
         "VCP Độ sâu": " → ".join(f"{x:.1%}" for x in vcp_info["depths"]),
         "VCP Chi tiết nhịp": " | ".join(vcp_info["legs"]),
         "VCP Legs Data": vcp_info["contractions"],
@@ -758,10 +794,10 @@ else:
 
 # VCP is the primary and independent screening framework.
 vcp_data = pd.DataFrame(records)
-vcp_data = vcp_data[vcp_data["VCP"].isin(["VCP chuẩn", "VCP đang hình thành"])].copy()
+vcp_data = vcp_data[vcp_data["VCP"].isin(["VCP chuẩn", "VCP đang hình thành", "VCP vừa breakout"])].copy()
 vcp_data = vcp_data.sort_values(
     ["VCP", "VCP Score", "Relative Strength 120P", "GTGD TB 20P"],
-    key=lambda col: col.map({"VCP chuẩn": 0, "VCP đang hình thành": 1}) if col.name == "VCP" else col,
+    key=lambda col: col.map({"VCP vừa breakout": 0, "VCP chuẩn": 1, "VCP đang hình thành": 2}) if col.name == "VCP" else col,
     ascending=[True, False, False, False],
     na_position="last",
 ).reset_index(drop=True)
@@ -779,7 +815,7 @@ st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được:
 
 standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
 forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
-breakout_count = int(vcp_data["VCP Breakout"].fillna(False).sum())
+breakout_count = int(vcp_data["VCP Breakout mới"].fillna(False).sum())
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("VCP chuẩn", standard_count)
 c2.metric("VCP đang hình thành", forming_count)
@@ -791,7 +827,7 @@ tab0, tab1, tab2 = st.tabs(["🔎 Bộ lọc VCP", "📖 Phương pháp VCP", "�
 with tab0:
     st.subheader("Sàng lọc VCP theo Mark Minervini")
     st.caption(
-        "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
+        "VCP là tiêu chí sàng lọc chính. Ba trạng thái được hiển thị riêng: VCP chuẩn, VCP đang hình thành và VCP vừa breakout trong 10 phiên gần nhất. "
         "Vũ trụ gồm HOSE và HNX; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. VCP chuẩn giữ tiêu chuẩn nghiêm ngặt; VCP đang hình thành là danh sách theo dõi sớm với điều kiện co hẹp linh hoạt hơn. Relative Strength là tiêu chí bổ trợ."
     )
     if vcp_data.empty:
@@ -817,11 +853,17 @@ with tab0:
             view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
             st.dataframe(view, use_container_width=True, hide_index=True)
 
+        breakout_recent = vcp_data[vcp_data["VCP"] == "VCP vừa breakout"].copy()
         standard = vcp_data[vcp_data["VCP"] == "VCP chuẩn"].copy()
         forming = vcp_data[vcp_data["VCP"] == "VCP đang hình thành"].copy()
         show_vcp_group(
+            breakout_recent, "VCP VỪA BREAKOUT (10 PHIÊN GẦN NHẤT)",
+            "Đã có VCP chuẩn trước ngày vượt Pivot; đóng cửa vượt Pivot với khối lượng ít nhất 1,4 lần bình quân 50 phiên và hiện vẫn giữ trên Pivot, không tăng quá 10% so với Pivot."
+        )
+        st.divider()
+        show_vcp_group(
             standard, "VCP CHUẨN",
-            "Mẫu hình đạt bộ điều kiện nghiêm ngặt hơn; ưu tiên theo dõi điểm pivot và tín hiệu breakout."
+            "Mẫu hình đạt bộ điều kiện nghiêm ngặt hơn; đang ở gần vùng Pivot và chưa được xếp vào nhóm breakout mới."
         )
         st.divider()
         show_vcp_group(
