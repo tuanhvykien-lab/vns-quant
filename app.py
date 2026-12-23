@@ -224,10 +224,13 @@ def detect_vcp(frame, rs120=np.nan):
                     "status": "Đang hình thành",
                 })
 
-    # Re-anchor N1 to the highest High in the entire left side of the
-    # six-month base, up to the first detected pullback trough. A 30-session
-    # lookback was too narrow and could leave an earlier, higher N1 (e.g. a
-    # plateau peak) untouched. The first trough remains the endpoint of leg 1.
+    # Keep the most recent four candidate contractions FIRST. Re-anchor
+    # only after this selection, otherwise the corrected N1 can be discarded
+    # by the later [-4:] slice and the chart will still display the old peak.
+    contractions = contractions[-4:]
+
+    # Re-anchor displayed N1 to the highest High from the start of the
+    # six-month base through the first selected pullback trough.
     if contractions:
         first_leg = contractions[0]
         anchor_start = 0
@@ -246,7 +249,6 @@ def detect_vcp(frame, rs120=np.nan):
             else:
                 first_leg["left_anchor"] = False
 
-    contractions = contractions[-4:]
     depths = [x["depth"] for x in contractions]
     count = len(depths)
     # A small tolerance is allowed for forming patterns; strict VCP remains
