@@ -191,7 +191,7 @@ def detect_vcp(frame, rs120=np.nan):
         depth = (peak[2] - trough[2]) / peak[2]
         duration = trough[0] - peak[0]
         recovery = (rebound[2] - trough[2]) / trough[2] if trough[2] > 0 else 0
-        if 0.015 <= depth <= 0.40 and 2 <= duration <= 60 and recovery >= 0.015:
+        if 0.008 <= depth <= 0.40 and 2 <= duration <= 60 and recovery >= 0.010:
             contractions.append({
                 "peak_i": peak[0], "trough_i": trough[0],
                 "peak_date": data.index[peak[0]], "trough_date": data.index[trough[0]],
@@ -212,7 +212,7 @@ def detect_vcp(frame, rs120=np.nan):
         active_duration = active_low_i - active_start
         last_completed_trough_i = contractions[-1]["trough_i"] if contractions else -1
         if (not later_highs and active_start > last_completed_trough_i
-                and 0.015 <= active_depth <= 0.40 and 2 <= active_duration <= 60):
+                and 0.008 <= active_depth <= 0.40 and 2 <= active_duration <= 60):
             # Avoid duplicating the same H-L leg already recorded as completed.
             duplicate = bool(contractions and contractions[-1]["peak_i"] == active_start)
             if not duplicate:
@@ -254,7 +254,7 @@ def detect_vcp(frame, rs120=np.nan):
     prior_low = float(low.iloc[prior_start:first_peak_i + 1].min())
     first_peak = float(contractions[0]["peak"]) if contractions else np.nan
     prior_advance = first_peak / prior_low - 1 if prior_low > 0 and pd.notna(first_peak) else 0.0
-    prior_uptrend = bool(prior_advance >= 0.12)
+    prior_uptrend = bool(prior_advance >= 0.08)
 
     vol_base = float(volume.tail(50).mean()) if len(volume) >= 50 else float(volume.mean())
     vol_ref = prior_vol if pd.notna(prior_vol) and prior_vol > 0 else vol_base
@@ -292,8 +292,8 @@ def detect_vcp(frame, rs120=np.nan):
     forming_age = final_age <= 45
     forming = bool(
         prior_uptrend and early_trend and count >= 2 and forming_age
-        and forming_descending and tightness <= 0.22
-        and pd.notna(pivot_distance) and -0.15 <= pivot_distance <= 0.22
+        and forming_descending and tightness <= 0.25
+        and pd.notna(pivot_distance) and -0.18 <= pivot_distance <= 0.25
     )
 
     contraction_score = float(np.clip(1-depths[-1]/max(depths[0], 1e-6), 0, 1)*40) if count >= 2 else 0.0
