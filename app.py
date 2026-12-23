@@ -379,6 +379,7 @@ def detect_vcp(frame, rs120=np.nan):
         "breakout": breakout, "contractions": contractions,
     }
 
+@st.cache_data(ttl=1800, show_spinner=False)
 def make_features(symbol, frame, market_frame=None):
     c = frame["Close"].astype(float)
     v = frame["Volume"].astype(float)
@@ -848,13 +849,13 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE và HNX�
     market_frame = load_market_index()
     load_status.update(label=f"Hoàn tất tải dữ liệu: {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
-# Calculate technical features concurrently and expose progress. Each symbol's VCP
-# check includes up to ten historical base validations, so serial processing can
-# leave Streamlit appearing frozen after price downloads have completed.
+# Feature results are cached per symbol/frame for 30 minutes. Streamlit reruns
+# after tab changes, chart selection and downloads should not recalculate VCP
+# for the entire market each time.
 records = []
+feature_items = list(price_map.items())
 feature_progress = st.progress(0, text="Đang tính chỉ báo và nhận diện VCP…")
 feature_status = st.empty()
-feature_items = list(price_map.items())
 with ThreadPoolExecutor(max_workers=8) as pool:
     futures = {
         pool.submit(make_features, sym, frame, market_frame): sym
