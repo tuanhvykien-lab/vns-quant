@@ -407,6 +407,13 @@ def make_features(symbol, frame, market_frame=None):
                 }
                 break
     if recent_breakout is not None:
+        # Preserve the VCP structure measured immediately before the breakout,
+        # rather than showing a newly recalculated/possibly vanished base.
+        vcp_info = base_info.copy()
+        vcp_info["pivot_distance"] = (
+            (recent_breakout["pivot"] - float(c.iloc[-1])) / recent_breakout["pivot"]
+        )
+        vcp_info["breakout"] = True
         vcp_label = "VCP vừa breakout"
     vcp_pass = vcp_label == "VCP chuẩn"
     vcp_ranges = vcp_info["depths"]
