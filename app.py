@@ -806,7 +806,32 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE và HNX�
     market_frame = load_market_index()
     load_status.update(label=f"Hoàn tất tải dữ liệu: {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
-records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame, market_frame)) is not None]
+# Calculate technical features concurrently and expose progress. Each symbol's VCP
+# check includes up to ten historical base validations, so serial processing can
+# leave Streamlit appearing frozen after price downloads have completed.
+records = []
+feature_progress = st.progress(0, text="Đang tính chỉ báo và nhận diện VCP…")
+feature_status = st.empty()
+feature_items = list(price_map.items())
+with ThreadPoolExecutor(max_workers=8) as pool:
+    futures = {
+        pool.submit(make_features, sym, frame, market_frame): sym
+        for sym, frame in feature_items
+    }
+    for completed, future in enumerate(as_completed(futures), start=1):
+        try:
+            item = future.result()
+            if item is not None:
+                records.append(item)
+        except Exception as exc:
+            feature_status.warning(f"Lỗi tính dữ liệu một số mã ({futures[future]}): {exc}")
+        feature_progress.progress(
+            completed / max(len(feature_items), 1),
+            text=f"Đang tính chỉ báo và nhận diện VCP… {completed}/{len(feature_items)} mã"
+        )
+feature_progress.empty()
+feature_status.empty()
+
 # Exclude stocks with 20-session average traded value below VND 2 billion/day.
 records = [x for x in records if pd.notna(x.get("GTGD TB 20P")) and x["GTGD TB 20P"] >= 2_000_000_000]
 if not records:
