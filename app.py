@@ -248,14 +248,25 @@ def detect_vcp(frame, rs120=np.nan):
     else:
         pivot, final_age, vol_last, prior_vol = np.nan, 999, np.nan, np.nan
 
-    # Require at least a 30% advance from the lowest price over the prior 3-6 months.
-    # Use up to 126 trading sessions (approximately six months) before the first contraction.
+    # Prior advance is measured BEFORE the first left-side peak of the VCP base.
+    # Search the full price history for the lowest low in the preceding 126 sessions;
+    # do not search only inside the 126-session base window.
     first_peak_i = contractions[0]["peak_i"] if contractions else 0
-    prior_start = max(0, first_peak_i - 126)
-    prior_low = float(low.iloc[prior_start:first_peak_i + 1].min())
     first_peak = float(contractions[0]["peak"]) if contractions else np.nan
-    prior_advance = first_peak / prior_low - 1 if prior_low > 0 and pd.notna(first_peak) else 0.0
-    prior_uptrend = bool(prior_advance >= 0.30)
+    first_peak_date = contractions[0]["peak_date"] if contractions else None
+    prior_uptrend = False
+    prior_advance = 0.0
+    prior_low = np.nan
+    if first_peak_date is not None and pd.notna(first_peak):
+        peak_pos = frame.index.get_indexer([first_peak_date])[0]
+        if peak_pos >= 0:
+            full_low = pd.to_numeric(frame["Low"], errors="coerce")
+            prior_start = max(0, peak_pos - 126)
+            prior_window = full_low.iloc[prior_start:peak_pos]
+            if not prior_window.empty and pd.notna(prior_window.min()) and prior_window.min() > 0:
+                prior_low = float(prior_window.min())
+                prior_advance = first_peak / prior_low - 1
+                prior_uptrend = bool(prior_advance >= 0.30)
 
     vol_base = float(volume.tail(50).mean()) if len(volume) >= 50 else float(volume.mean())
     vol_ref = prior_vol if pd.notna(prior_vol) and prior_vol > 0 else vol_base
