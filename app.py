@@ -229,25 +229,34 @@ def detect_vcp(frame, rs120=np.nan):
     # by the later [-4:] slice and the chart will still display the old peak.
     contractions = contractions[-4:]
 
-    # Re-anchor displayed N1 to the highest High from the start of the
-    # six-month base through the first selected pullback trough.
+    # Define N1 from the prior advance: locate the lowest Low in the
+    # 126 sessions before the first pullback trough, then take the highest
+    # High AFTER that low and BEFORE the first trough. Only accept this
+    # anchor when the advance from that low to N1 is at least 30%.
     if contractions:
         first_leg = contractions[0]
-        anchor_start = 0
-        anchor_end = int(first_leg["trough_i"])
-        anchor_window = high.iloc[anchor_start:anchor_end + 1]
-        if not anchor_window.empty and anchor_window.notna().any():
-            anchor_i = int(np.nanargmax(anchor_window.to_numpy()))
-            anchor_price = float(high.iloc[anchor_i])
-            if anchor_i < int(first_leg["trough_i"]) and anchor_price >= float(first_leg["peak"]):
-                first_leg["peak_i"] = anchor_i
-                first_leg["peak_date"] = data.index[anchor_i]
-                first_leg["peak"] = anchor_price
-                first_leg["depth"] = (anchor_price - float(first_leg["trough"])) / anchor_price
-                first_leg["duration"] = int(first_leg["trough_i"] - anchor_i)
-                first_leg["left_anchor"] = True
-            else:
-                first_leg["left_anchor"] = False
+        trough_i = int(first_leg["trough_i"])
+        prior_start = max(0, trough_i - 126)
+        prior_lows = low.iloc[prior_start:trough_i]
+        if not prior_lows.empty and prior_lows.notna().any():
+            advance_low_i = prior_start + int(np.nanargmin(prior_lows.to_numpy()))
+            advance_low = float(low.iloc[advance_low_i])
+            post_advance_highs = high.iloc[advance_low_i:trough_i + 1]
+            if not post_advance_highs.empty and post_advance_highs.notna().any():
+                n1_i = advance_low_i + int(np.nanargmax(post_advance_highs.to_numpy()))
+                n1_price = float(high.iloc[n1_i])
+                prior_rise = n1_price / advance_low - 1 if advance_low > 0 else 0
+                if n1_i < trough_i and prior_rise >= 0.30:
+                    first_leg["peak_i"] = n1_i
+                    first_leg["peak_date"] = data.index[n1_i]
+                    first_leg["peak"] = n1_price
+                    first_leg["depth"] = (n1_price - float(first_leg["trough"])) / n1_price
+                    first_leg["duration"] = int(trough_i - n1_i)
+                    first_leg["left_anchor"] = True
+                    first_leg["advance_low"] = advance_low
+                    first_leg["prior_rise"] = prior_rise
+                else:
+                    first_leg["left_anchor"] = False
 
     depths = [x["depth"] for x in contractions]
     count = len(depths)
