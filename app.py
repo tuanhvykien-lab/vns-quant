@@ -248,9 +248,10 @@ def detect_vcp(frame, rs120=np.nan):
     else:
         pivot, final_age, vol_last, prior_vol = np.nan, 999, np.nan, np.nan
 
-    # Require a real advance before the first contraction, not a downtrend bounce.
+    # Require at least a 30% advance from the lowest price over the prior 3-6 months.
+    # Use up to 126 trading sessions (approximately six months) before the first contraction.
     first_peak_i = contractions[0]["peak_i"] if contractions else 0
-    prior_start = max(0, first_peak_i - 60)
+    prior_start = max(0, first_peak_i - 126)
     prior_low = float(low.iloc[prior_start:first_peak_i + 1].min())
     first_peak = float(contractions[0]["peak"]) if contractions else np.nan
     prior_advance = first_peak / prior_low - 1 if prior_low > 0 and pd.notna(first_peak) else 0.0
