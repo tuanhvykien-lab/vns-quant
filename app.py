@@ -139,8 +139,8 @@ def safe_zscore(series):
 
 
 def detect_vcp(frame, rs120=np.nan):
-    """Detect strict and forming Minervini-style VCP setups from the latest 60-120 sessions."""
-    data = frame.tail(126).copy()  # khoảng 6 tháng giao dịch
+    """Detect VCP from a prior advance followed by distinct, tightening pullbacks."""
+    data = frame.tail(126).copy()
     close = pd.to_numeric(data["Close"], errors="coerce")
     high = pd.to_numeric(data["High"], errors="coerce")
     low = pd.to_numeric(data["Low"], errors="coerce")
@@ -155,93 +155,114 @@ def detect_vcp(frame, rs120=np.nan):
     if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
         return empty
 
-    # ZigZag pivots: confirm a swing only after price reverses by 3%.
-    # This avoids treating every 7-session fluctuation as a separate VCP leg.
-    reversal = 0.03
+    # Build alternating confirmed swing points. A reversal of 3% confirms a pivot.
     pivots = []
-    direction = 0  # 1 = rising leg (track high), -1 = falling leg (track low)
-    candidate_high = (0, float(high.iloc[0]))
-    candidate_low = (0, float(low.iloc[0]))
-
+    mode = 0
+    hi_i, hi = 0, float(high.iloc[0])
+    lo_i, lo = 0, float(low.iloc[0])
     for i in range(1, len(data)):
-        hi, lo = float(high.iloc[i]), float(low.iloc[i])
-        if hi > candidate_high[1]:
-            candidate_high = (i, hi)
-        if lo < candidate_low[1]:
-            candidate_low = (i, lo)
-
-        if direction == 0:
-            if candidate_high[1] > 0 and lo <= candidate_high[1] * (1 - reversal):
-                pivots.append((candidate_high[0], "H", candidate_high[1]))
-                direction = -1
-                candidate_low = (i, lo)
-            elif candidate_low[1] > 0 and hi >= candidate_low[1] * (1 + reversal):
-                pivots.append((candidate_low[0], "L", candidate_low[1]))
-                direction = 1
-                candidate_high = (i, hi)
-        elif direction == 1:
-            if hi > candidate_high[1]:
-                candidate_high = (i, hi)
-            if candidate_high[1] > 0 and lo <= candidate_high[1] * (1 - reversal):
-                pivots.append((candidate_high[0], "H", candidate_high[1]))
-                direction = -1
-                candidate_low = (i, lo)
+        h, l = float(high.iloc[i]), float(low.iloc[i])
+        if mode == 0:
+            if h >= hi:
+                hi_i, hi = i, h
+            if l <= lo:
+                lo_i, lo = i, l
+            if hi > 0 and l <= hi * 0.97:
+                pivots.append((hi_i, "H", hi))
+                mode = -1
+                lo_i, lo = i, l
+            elif lo > 0 and h >= lo * 1.03:
+                pivots.append((lo_i, "L", lo))
+                mode = 1
+                hi_i, hi = i, h
+        elif mode == 1:
+            if h >= hi:
+                hi_i, hi = i, h
+            if hi > 0 and l <= hi * 0.97:
+                pivots.append((hi_i, "H", hi))
+                mode = -1
+                lo_i, lo = i, l
         else:
-            if lo < candidate_low[1]:
-                candidate_low = (i, lo)
-            if candidate_low[1] > 0 and hi >= candidate_low[1] * (1 + reversal):
-                pivots.append((candidate_low[0], "L", candidate_low[1]))
-                direction = 1
-                candidate_high = (i, hi)
+            if l <= lo:
+                lo_i, lo = i, l
+            if lo > 0 and h >= lo * 1.03:
+                pivots.append((lo_i, "L", lo))
+                mode = 1
+                hi_i, hi = i, h
 
-    # Keep pivots alternating and measure only completed peak -> next trough legs.
     alternating = []
-    for point in pivots:
-        if alternating and alternating[-1][1] == point[1]:
-            prev = alternating[-1]
-            if (point[2] > prev[2] if point[1] == "H" else point[2] < prev[2]):
-                alternating[-1] = point
+    for p in pivots:
+        if alternating and alternating[-1][1] == p[1]:
+            old = alternating[-1]
+            if (p[2] > old[2] if p[1] == "H" else p[2] < old[2]):
+                alternating[-1] = p
         else:
-            alternating.append(point)
+            alternating.append(p)
 
-    contractions = []
+    # A contraction is valid only when a meaningful rebound separates it
+    # from the next pullback. This rejects continuous sell-offs / random zigzags.
+    raw = []
     for j in range(len(alternating) - 1):
-        peak, trough = alternating[j], alternating[j + 1]
-        if peak[1] != "H" or trough[1] != "L" or trough[0] <= peak[0] or peak[2] <= 0:
-            continue
-        duration = trough[0] - peak[0]
-        depth = (peak[2] - trough[2]) / peak[2]
-        if 0.02 <= depth <= 0.45 and 3 <= duration <= 60:
-            contractions.append({
-                "peak_i": peak[0], "trough_i": trough[0],
-                "peak_date": data.index[peak[0]], "trough_date": data.index[trough[0]],
-                "peak": peak[2], "trough": trough[2],
-                "duration": int(duration), "depth": float(depth)
-            })
+        a, b = alternating[j], alternating[j + 1]
+        if a[1] == "H" and b[1] == "L" and b[0] > a[0] and a[2] > 0:
+            depth = (a[2] - b[2]) / a[2]
+            duration = b[0] - a[0]
+            if 0.025 <= depth <= 0.35 and 3 <= duration <= 45:
+                raw.append({
+                    "peak_i": a[0], "trough_i": b[0],
+                    "peak_date": data.index[a[0]], "trough_date": data.index[b[0]],
+                    "peak": a[2], "trough": b[2],
+                    "duration": int(duration), "depth": float(depth),
+                    "rebound_ok": False,
+                })
+
+    # Keep only pullbacks followed by a rebound of at least 3% and 50% of
+    # the preceding pullback depth, before another peak can start a new leg.
+    contractions = []
+    for j, leg in enumerate(raw):
+        next_high = None
+        for p in alternating:
+            if p[0] > leg["trough_i"] and p[1] == "H":
+                next_high = p
+                break
+        if next_high is None:
+            # Latest leg may still be forming; retain it only if price has
+            # already recovered enough from its trough.
+            recovery = (float(high.iloc[-1]) - leg["trough"]) / leg["trough"]
+            rebound_ok = recovery >= max(0.03, leg["depth"] * 0.50)
+        else:
+            recovery = (next_high[2] - leg["trough"]) / leg["trough"]
+            rebound_ok = recovery >= max(0.03, leg["depth"] * 0.50)
+        leg["rebound_ok"] = bool(rebound_ok)
+        if rebound_ok:
+            contractions.append(leg)
 
     contractions = contractions[-4:]
     depths = [x["depth"] for x in contractions]
     count = len(depths)
-    descending = bool(
-        count >= 2 and all(depths[k] < depths[k-1] for k in range(1, count))
-    )
-    leg_details = [
+    descending = bool(count >= 2 and all(depths[k] < depths[k-1] for k in range(1, count)))
+    legs = [
         f"N{i+1}: {x['peak']:,.0f}→{x['trough']:,.0f} ({x['depth']:.1%}, {x['duration']} phiên)"
         for i, x in enumerate(contractions)
     ]
+
     if count:
-        last = contractions[-1]
-        pivot = float(last["peak"])
-        # A completed final contraction should be recent; forming patterns may still be tightening.
-        final_age = len(data) - 1 - last["trough_i"]
-        vol_last = volume.iloc[last["peak_i"]:last["trough_i"] + 1].mean()
-        prev_vols = [
-            volume.iloc[x["peak_i"]:x["trough_i"] + 1].mean()
-            for x in contractions[:-1]
-        ]
-        prior_vol = float(np.mean(prev_vols[-2:])) if prev_vols else np.nan
+        last_leg = contractions[-1]
+        pivot = float(last_leg["peak"])
+        final_age = len(data) - 1 - last_leg["trough_i"]
+        vol_last = float(volume.iloc[last_leg["peak_i"]:last_leg["trough_i"] + 1].mean())
+        prior_vols = [float(volume.iloc[x["peak_i"]:x["trough_i"] + 1].mean()) for x in contractions[:-1]]
+        prior_vol = float(np.mean(prior_vols[-2:])) if prior_vols else np.nan
     else:
         pivot, final_age, vol_last, prior_vol = np.nan, 999, np.nan, np.nan
+
+    # Require a real advance before the first contraction, not a downtrend bounce.
+    first_peak_i = contractions[0]["peak_i"] if contractions else 0
+    prior_start = max(0, first_peak_i - 60)
+    prior_low = float(low.iloc[prior_start:first_peak_i + 1].min())
+    first_peak = float(contractions[0]["peak"]) if contractions else np.nan
+    prior_advance = first_peak / prior_low - 1 if prior_low > 0 and pd.notna(first_peak) else 0.0
+    prior_uptrend = bool(prior_advance >= 0.20)
 
     vol_base = float(volume.tail(50).mean()) if len(volume) >= 50 else float(volume.mean())
     vol_ref = prior_vol if pd.notna(prior_vol) and prior_vol > 0 else vol_base
@@ -249,85 +270,42 @@ def detect_vcp(frame, rs120=np.nan):
     volume_dry = bool(pd.notna(volume_ratio) and volume_ratio <= 0.90)
 
     prev_close = close.shift(1)
-    true_range = pd.concat([
-        high - low, (high - prev_close).abs(), (low - prev_close).abs()
-    ], axis=1).max(axis=1)
-    atr14 = true_range.rolling(14).mean().iloc[-1]
-    atr50 = true_range.rolling(50).mean().iloc[-1]
+    true_range = pd.concat([high-low, (high-prev_close).abs(), (low-prev_close).abs()], axis=1).max(axis=1)
+    atr14, atr50 = true_range.rolling(14).mean().iloc[-1], true_range.rolling(50).mean().iloc[-1]
     atr_ratio = float(atr14 / atr50) if pd.notna(atr14) and pd.notna(atr50) and atr50 > 0 else np.nan
     tightness = float((high.tail(15).max() - low.tail(15).min()) / max(close.iloc[-1], 1))
 
-    # Minervini Trend Template approximation, evaluated with available daily history.
     full_close = pd.to_numeric(frame["Close"], errors="coerce")
-    ma50 = full_close.rolling(50).mean()
-    ma150 = full_close.rolling(150).mean()
-    ma200 = full_close.rolling(200).mean()
+    ma50, ma150, ma200 = full_close.rolling(50).mean(), full_close.rolling(150).mean(), full_close.rolling(200).mean()
     last = float(full_close.iloc[-1])
-    ma50_now = ma50.iloc[-1]
-    ma150_now = ma150.iloc[-1]
-    ma200_now = ma200.iloc[-1]
+    ma50_now, ma150_now, ma200_now = ma50.iloc[-1], ma150.iloc[-1], ma200.iloc[-1]
     ma50_20 = ma50.iloc[-21] if len(ma50) >= 21 else np.nan
     ma200_20 = ma200.iloc[-21] if len(ma200) >= 21 else np.nan
-    high252 = full_close.tail(252).max()
-    low252 = full_close.tail(252).min()
-    # Relative Strength is a confirmation factor, not a hard data-availability gate.
-    # Missing VN-Index data must not suppress otherwise valid price/volume VCP structures.
-    rs_positive = bool(pd.notna(rs120) and rs120 > 0)
-    trend_core = bool(
-        pd.notna(ma50_now) and pd.notna(ma150_now) and
-        last > ma50_now and ma50_now > ma150_now and ma50_now > ma50_20
-    )
-    strict_trend = bool(
-        trend_core and pd.notna(ma200_now) and pd.notna(ma200_20) and
-        ma150_now > ma200_now and ma200_now > ma200_20 and
-        last >= 1.25 * low252 and last >= 0.75 * high252
-    )
-    early_trend = trend_core and (pd.isna(ma200_now) or ma150_now > ma200_now * 0.97)
+    high252, low252 = full_close.tail(252).max(), full_close.tail(252).min()
+    trend_core = bool(pd.notna(ma50_now) and pd.notna(ma150_now) and last > ma50_now and ma50_now > ma150_now and ma50_now > ma50_20)
+    strict_trend = bool(trend_core and pd.notna(ma200_now) and pd.notna(ma200_20) and ma150_now > ma200_now and ma200_now > ma200_20 and last >= 1.25*low252 and last >= 0.75*high252)
+    early_trend = bool(trend_core and (pd.isna(ma200_now) or ma150_now > ma200_now*0.97))
 
-    pivot_distance = float((pivot - last) / pivot) if pd.notna(pivot) and pivot > 0 else np.nan
-    near_pivot = bool(pd.notna(pivot_distance) and -0.05 <= pivot_distance <= 0.08)
-    breakout = bool(
-        pd.notna(pivot) and last >= pivot and last <= pivot * 1.05 and
-        pd.notna(vol_base) and volume.iloc[-1] >= 1.4 * max(vol_base, 1)
-    )
-    recent_final = final_age <= 25
-    strict = bool(
-        strict_trend and descending and count >= 2 and recent_final and
-        volume_dry and tightness <= 0.08 and near_pivot
-    )
-    # Early-forming watchlist: deliberately broader than confirmed VCP, while
-    # still requiring an established uptrend, at least one visible pullback,
-    # a relatively tight base, and price reasonably near the pivot.
-    early_near_pivot = bool(pd.notna(pivot_distance) and -0.10 <= pivot_distance <= 0.15)
-    early_contraction = count >= 1 and recent_final
-    early_volatility = (
-        (pd.notna(atr_ratio) and atr_ratio <= 1.05) or
-        (pd.notna(tightness) and tightness <= 0.15) or volume_dry
-    )
-    forming = bool(
-        early_trend and early_contraction and early_volatility and
-        tightness <= 0.15 and early_near_pivot
-    )
+    pivot_distance = float((pivot-last)/pivot) if pd.notna(pivot) and pivot > 0 else np.nan
+    near_pivot = bool(pd.notna(pivot_distance) and -0.03 <= pivot_distance <= 0.08)
+    breakout = bool(pd.notna(pivot) and last >= pivot and last <= pivot*1.05 and volume.iloc[-1] >= 1.4*max(vol_base, 1))
+    recent_final = final_age <= 20
+    strict = bool(prior_uptrend and strict_trend and descending and count >= 3 and recent_final and volume_dry and tightness <= 0.07 and near_pivot)
+    forming = bool(prior_uptrend and early_trend and count >= 2 and recent_final and descending and tightness <= 0.12 and -0.08 <= pivot_distance <= 0.12 if pd.notna(pivot_distance) else False)
 
-    contraction_score = (
-        float(np.clip(1 - depths[-1] / max(depths[0], 1e-6), 0, 1) * 40)
-        if count >= 2 else 0.0
-    )
-    volume_score = float(np.clip(1 - volume_ratio, 0, 1) * 25) if pd.notna(volume_ratio) else 0.0
-    tightness_score = float(np.clip(1 - tightness / 0.15, 0, 1) * 20)
+    contraction_score = float(np.clip(1-depths[-1]/max(depths[0], 1e-6), 0, 1)*40) if count >= 2 else 0.0
+    volume_score = float(np.clip(1-volume_ratio, 0, 1)*25) if pd.notna(volume_ratio) else 0.0
+    tightness_score = float(np.clip(1-tightness/0.15, 0, 1)*20)
     trend_score = 15.0 if strict_trend else (10.0 if early_trend else 0.0)
     score = round(contraction_score + volume_score + tightness_score + trend_score, 1)
     label = "VCP chuẩn" if strict else ("VCP đang hình thành" if forming else "Không đạt VCP")
-
     return {
-        "label": label, "score": score, "count": count, "depths": depths, "legs": leg_details,
-        "pivot": pivot, "pivot_distance": pivot_distance,
-        "volume_ratio": volume_ratio, "atr_ratio": atr_ratio,
-        "tightness": tightness, "strict_trend": strict_trend,
-        "early_trend": early_trend, "descending": descending,
-        "volume_dry": volume_dry, "breakout": breakout, "contractions": contractions,
+        "label": label, "score": score, "count": count, "depths": depths, "legs": legs,
+        "pivot": pivot, "pivot_distance": pivot_distance, "volume_ratio": volume_ratio,
+        "atr_ratio": atr_ratio, "tightness": tightness, "strict_trend": strict_trend,
+        "early_trend": early_trend, "descending": descending, "volume_dry": volume_dry,
+        "breakout": breakout, "contractions": contractions,
     }
-
 
 def make_features(symbol, frame, market_frame=None):
     c = frame["Close"].astype(float)
