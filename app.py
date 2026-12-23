@@ -229,7 +229,7 @@ def detect_vcp(frame, rs120=np.nan):
             # Latest leg may still be forming; retain it only if price has
             # already recovered enough from its trough.
             recovery = (float(high.iloc[-1]) - leg["trough"]) / leg["trough"]
-            rebound_ok = recovery >= max(0.03, leg["depth"] * 0.50)
+            rebound_ok = recovery >= max(0.02, leg["depth"] * 0.30)
         else:
             recovery = (next_high[2] - leg["trough"]) / leg["trough"]
             rebound_ok = recovery >= max(0.03, leg["depth"] * 0.50)
@@ -262,7 +262,7 @@ def detect_vcp(frame, rs120=np.nan):
     prior_low = float(low.iloc[prior_start:first_peak_i + 1].min())
     first_peak = float(contractions[0]["peak"]) if contractions else np.nan
     prior_advance = first_peak / prior_low - 1 if prior_low > 0 and pd.notna(first_peak) else 0.0
-    prior_uptrend = bool(prior_advance >= 0.20)
+    prior_uptrend = bool(prior_advance >= 0.12)
 
     vol_base = float(volume.tail(50).mean()) if len(volume) >= 50 else float(volume.mean())
     vol_ref = prior_vol if pd.notna(prior_vol) and prior_vol > 0 else vol_base
@@ -284,14 +284,14 @@ def detect_vcp(frame, rs120=np.nan):
     high252, low252 = full_close.tail(252).max(), full_close.tail(252).min()
     trend_core = bool(pd.notna(ma50_now) and pd.notna(ma150_now) and last > ma50_now and ma50_now > ma150_now and ma50_now > ma50_20)
     strict_trend = bool(trend_core and pd.notna(ma200_now) and pd.notna(ma200_20) and ma150_now > ma200_now and ma200_now > ma200_20 and last >= 1.25*low252 and last >= 0.75*high252)
-    early_trend = bool(trend_core and (pd.isna(ma200_now) or ma150_now > ma200_now*0.97))
+    early_trend = bool(pd.notna(ma50_now) and last > ma50_now and pd.notna(ma50_20) and ma50_now > ma50_20)
 
     pivot_distance = float((pivot-last)/pivot) if pd.notna(pivot) and pivot > 0 else np.nan
     near_pivot = bool(pd.notna(pivot_distance) and -0.03 <= pivot_distance <= 0.08)
     breakout = bool(pd.notna(pivot) and last >= pivot and last <= pivot*1.05 and volume.iloc[-1] >= 1.4*max(vol_base, 1))
     recent_final = final_age <= 20
     strict = bool(prior_uptrend and strict_trend and descending and count >= 3 and recent_final and volume_dry and tightness <= 0.07 and near_pivot)
-    forming = bool(prior_uptrend and early_trend and count >= 2 and recent_final and descending and tightness <= 0.12 and -0.08 <= pivot_distance <= 0.12 if pd.notna(pivot_distance) else False)
+    forming_age = final_age <= 35\n    forming_descending = bool(count >= 2 and all(depths[k] <= depths[k-1] * 1.15 for k in range(1, count)))\n    forming = bool(prior_uptrend and early_trend and count >= 2 and forming_age and forming_descending and tightness <= 0.18 and -0.12 <= pivot_distance <= 0.18 if pd.notna(pivot_distance) else False)
 
     contraction_score = float(np.clip(1-depths[-1]/max(depths[0], 1e-6), 0, 1)*40) if count >= 2 else 0.0
     volume_score = float(np.clip(1-volume_ratio, 0, 1)*25) if pd.notna(volume_ratio) else 0.0
