@@ -291,7 +291,18 @@ def detect_vcp(frame, rs120=np.nan):
     breakout = bool(pd.notna(pivot) and last >= pivot and last <= pivot*1.05 and volume.iloc[-1] >= 1.4*max(vol_base, 1))
     recent_final = final_age <= 20
     strict = bool(prior_uptrend and strict_trend and descending and count >= 3 and recent_final and volume_dry and tightness <= 0.07 and near_pivot)
-    forming_age = final_age <= 35\n    forming_descending = bool(count >= 2 and all(depths[k] <= depths[k-1] * 1.15 for k in range(1, count)))\n    forming = bool(prior_uptrend and early_trend and count >= 2 and forming_age and forming_descending and tightness <= 0.18 and -0.12 <= pivot_distance <= 0.18 if pd.notna(pivot_distance) else False)
+    # Early-forming VCP is a watchlist setup, so use wider tolerances than strict VCP.
+    forming_age = final_age <= 45
+    forming_descending = bool(
+        count >= 2 and all(
+            depths[k] <= depths[k-1] * 1.25 for k in range(1, count)
+        )
+    )
+    forming = bool(
+        prior_uptrend and early_trend and count >= 2 and forming_age
+        and forming_descending and tightness <= 0.22
+        and pd.notna(pivot_distance) and -0.15 <= pivot_distance <= 0.22
+    )
 
     contraction_score = float(np.clip(1-depths[-1]/max(depths[0], 1e-6), 0, 1)*40) if count >= 2 else 0.0
     volume_score = float(np.clip(1-volume_ratio, 0, 1)*25) if pd.notna(volume_ratio) else 0.0
