@@ -247,11 +247,20 @@ def detect_vcp(frame, rs120=np.nan):
                 n1_price = float(high.iloc[n1_i])
                 prior_rise = n1_price / advance_low - 1 if advance_low > 0 else 0
                 if n1_i < trough_i and prior_rise >= 0.30:
+                    # N1 trough is the absolute lowest Low AFTER N1 within
+                    # the first pullback leg, not merely the initially detected
+                    # local swing-low candidate.
+                    post_n1_lows = low.iloc[n1_i:trough_i + 1]
+                    n1_trough_i = n1_i + int(np.nanargmin(post_n1_lows.to_numpy()))
+                    n1_trough = float(low.iloc[n1_trough_i])
                     first_leg["peak_i"] = n1_i
                     first_leg["peak_date"] = data.index[n1_i]
                     first_leg["peak"] = n1_price
-                    first_leg["depth"] = (n1_price - float(first_leg["trough"])) / n1_price
-                    first_leg["duration"] = int(trough_i - n1_i)
+                    first_leg["trough_i"] = n1_trough_i
+                    first_leg["trough_date"] = data.index[n1_trough_i]
+                    first_leg["trough"] = n1_trough
+                    first_leg["depth"] = (n1_price - n1_trough) / n1_price
+                    first_leg["duration"] = int(n1_trough_i - n1_i)
                     first_leg["left_anchor"] = True
                     first_leg["advance_low"] = advance_low
                     first_leg["prior_rise"] = prior_rise
