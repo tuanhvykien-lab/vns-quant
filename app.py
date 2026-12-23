@@ -149,7 +149,7 @@ def detect_vcp(frame, rs120=np.nan):
         "label": "Không đạt VCP", "score": 0.0, "count": 0, "depths": [], "legs": [],
         "pivot": np.nan, "pivot_distance": np.nan, "volume_ratio": np.nan,
         "atr_ratio": np.nan, "tightness": np.nan, "strict_trend": False,
-        "early_trend": False, "descending": False, "volume_dry": False,
+        "early_trend": False, "descending": False, "higher_lows": False, "volume_dry": False,
         "breakout": False, "contractions": [],
     }
     if len(data) < 60 or close.isna().sum() > 3 or close.iloc[-1] <= 0:
@@ -233,6 +233,20 @@ def detect_vcp(frame, rs120=np.nan):
     forming_descending = bool(
         count >= 2 and all(depths[k] <= depths[k-1] * 1.25 for k in range(1, count))
     )
+    # A genuine VCP base should generally hold progressively higher lows.
+    # Allow a small 5% tolerance only while the pattern is still forming.
+    higher_lows_strict = bool(
+        count >= 2 and all(
+            contractions[k]["trough"] >= contractions[k-1]["trough"]
+            for k in range(1, count)
+        )
+    )
+    higher_lows_forming = bool(
+        count >= 2 and all(
+            contractions[k]["trough"] >= contractions[k-1]["trough"] * 0.95
+            for k in range(1, count)
+        )
+    )
     legs = [
         f"N{i+1}: {x['peak']:,.0f}→{x['trough']:,.0f} ({x['depth']:.1%}, {x['duration']} phiên, {x.get('status', 'Hoàn thành')})"
         for i, x in enumerate(contractions)
@@ -296,7 +310,7 @@ def detect_vcp(frame, rs120=np.nan):
     recent_final = final_age <= 20
     final_leg_completed = bool(count and contractions[-1].get("status") == "Hoàn thành")
     strict = bool(
-        prior_uptrend and strict_trend and descending and count >= 3
+        prior_uptrend and strict_trend and descending and higher_lows_strict and count >= 3
         and final_leg_completed and recent_final and volume_dry
         and tightness <= 0.07 and near_pivot
     )
@@ -304,7 +318,7 @@ def detect_vcp(frame, rs120=np.nan):
     forming_age = final_age <= 45
     forming = bool(
         prior_uptrend and early_trend and count >= 2 and forming_age
-        and forming_descending and tightness <= 0.25
+        and forming_descending and higher_lows_forming and tightness <= 0.25
         and pd.notna(pivot_distance) and -0.18 <= pivot_distance <= 0.25
     )
 
@@ -318,7 +332,8 @@ def detect_vcp(frame, rs120=np.nan):
         "label": label, "score": score, "count": count, "depths": depths, "legs": legs,
         "pivot": pivot, "pivot_distance": pivot_distance, "volume_ratio": volume_ratio,
         "atr_ratio": atr_ratio, "tightness": tightness, "strict_trend": strict_trend,
-        "early_trend": early_trend, "descending": descending, "volume_dry": volume_dry,
+        "early_trend": early_trend, "descending": descending,
+        "higher_lows": higher_lows_strict, "volume_dry": volume_dry,
         "breakout": breakout, "contractions": contractions,
     }
 
