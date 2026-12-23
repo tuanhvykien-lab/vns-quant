@@ -1,16 +1,14 @@
 import time
-import os
 import numpy as np
 import pandas as pd
 import streamlit as st
 import yfinance as yf
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title="VNS Quant Growth + Value + GARP", page_icon="📈", layout="wide")
+st.set_page_config(page_title="VNS Quant 4.0", page_icon="📈", layout="wide")
 
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from fundamental_scoring import fetch_fireant_financials, fetch_kbs_financials, score_fundamentals
 
 KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
 KBS_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Accept-Language": "vi", "x-lang": "vi"}
@@ -59,17 +57,15 @@ def load_market_universe():
     return symbols, errors, {k: len(v) for k, v in by_exchange.items()}, "KBS per-board fallback"
 
 UNIVERSE, universe_errors, universe_counts, universe_source = load_market_universe()
-st.title("📈 VNS Quant • Growth + Value + GARP")
-st.caption("Fundamental ranking • HOSE + HNX • kỳ nghiên cứu 6–12 tháng")
+st.title("📈 VNS Quant 4.0")
+st.caption("Growth Stock Screen • HOSE + HNX • lọc thanh khoản toàn thị trường")
 
 with st.sidebar:
-    st.header("Thiết lập bộ lọc")
-    st.write("**Phạm vi:** HOSE + HNX")
-    st.write("**Kỳ đầu tư:** 6–12 tháng")
-    st.write("**Đầu ra:** Top 20")
-    st.write("**Thanh khoản:** ≥ 2 tỷ đồng/ngày")
+    st.header("Thiết lập danh mục")
+    capital = st.number_input("Vốn mô phỏng (VND)", min_value=10_000_000, value=500_000_000, step=10_000_000)
+    max_positions = st.slider("Số mã tối đa trong danh mục", 1, 10, 10)
     auto_refresh = st.toggle("Tự tải lại khi đang mở trang (30 phút)", value=True)
-    st.caption("Tải lại chỉ chạy khi phiên trình duyệt còn hoạt động. Nguồn giá KBS, dự phòng Yahoo Finance.")
+    st.caption("Tải lại chỉ chạy khi phiên trình duyệt còn hoạt động. Dữ liệu Yahoo Finance có thể trễ/thiếu.")
 
 if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="vns_quant_refresh")
@@ -663,9 +659,9 @@ st.info(
 )
 
 m1, m2, m3 = st.columns(3)
-m1.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
-m2.metric("Kỳ đầu tư nghiên cứu", "6–12 tháng")
-m3.metric("Danh sách đầu ra", "Top 20")
+m1.metric("Vốn mô phỏng", f"{capital:,.0f} đ")
+m2.metric("Mã trong vũ trụ", f"{len(UNIVERSE):,} mã")
+m3.metric("Kỳ nắm giữ nghiên cứu", "20–60 phiên")
 with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_errors) or len(UNIVERSE) < 700):
     st.write(" • ".join(f"{exchange}: {count} mã" for exchange, count in universe_counts.items()))
     st.caption(f"Nguồn danh sách: {universe_source}. Thống kê tải giá sẽ hiển thị sau khi hoàn tất tải dữ liệu.")
@@ -677,6 +673,9 @@ with st.expander("Kiểm tra danh sách mã theo sàn", expanded=bool(universe_e
             "Danh sách nguồn hiện trả về ít hơn quy mô thị trường dự kiến. "
             "Không nên coi đây là toàn bộ HOSE và HNX; cần đối chiếu nguồn dữ liệu độc lập."
         )
+
+if st.button("🔄 Cập nhật dữ liệu ngay", type="primary"):
+    load_prices.clear()
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_market_index():
@@ -759,49 +758,6 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE và HNX�
 records = [x for sym, frame in price_map.items() if (x := make_features(sym, frame, market_frame)) is not None]
 # Exclude stocks with 20-session average traded value below VND 2 billion/day.
 records = [x for x in records if pd.notna(x.get("GTGD TB 20P")) and x["GTGD TB 20P"] >= 2_000_000_000]
-
-def get_fireant_token():
-    token = os.getenv("FIREANT_ACCESS_TOKEN", "")
-    try:
-        token = token or st.secrets.get("FIREANT_ACCESS_TOKEN", "")
-    except Exception:
-        pass
-    return str(token).strip()
-
-
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_fundamental_snapshot(token, symbols):
-    if token:
-        rows, error = fetch_fireant_financials(token)
-        source = "FireAnt"
-    else:
-        rows, error = fetch_kbs_financials(symbols)
-        source = "KBS public API"
-    if not rows:
-        return pd.DataFrame(), error, source
-    allowed = set(symbols)
-    rows = [row for row in rows if str(row.get("symbol", "")).strip().upper() in allowed]
-    return score_fundamentals(rows), "", source
-
-
-fireant_token = get_fireant_token()
-liquid_symbols = tuple(pd.DataFrame(records)["Mã"].astype(str).tolist())
-with st.spinner("Đang tải BCTC và tính điểm Growth / Value / GARP…"):
-    fundamental_scores, fundamental_error, fundamental_source = load_fundamental_snapshot(
-        fireant_token, liquid_symbols
-    )
-
-if st.button("🔄 Làm mới toàn bộ dữ liệu", type="primary"):
-    load_prices.clear()
-    load_market_index.clear()
-    load_fundamental_snapshot.clear()
-    st.rerun()
-
-if not fundamental_scores.empty:
-    fundamental_scores = fundamental_scores[
-        fundamental_scores["Mã"].isin(set(UNIVERSE))
-    ].copy()
-
 if not records:
     st.error("Không có mã nào đủ dữ liệu và đạt thanh khoản tối thiểu 2 tỷ đồng/ngày. Kiểm tra nguồn dữ liệu hoặc ngày giao dịch.")
     st.stop()
@@ -819,272 +775,239 @@ if market_frame is not None and not market_frame.empty:
 else:
     market_regime = "Thiếu dữ liệu VN-Index"
 
-# Growth + Value + GARP is the primary screening framework.
-records_df = pd.DataFrame(records)
-latest = pd.to_datetime(records_df["Ngày dữ liệu"]).max()
-st.caption(
-    f"Dữ liệu giá mới nhất: {latest:%d/%m/%Y} • Universe: {len(UNIVERSE)} mã HOSE + HNX • "
-    f"Giá tải được: {len(price_map)}/{len(UNIVERSE)} • Đạt thanh khoản ≥2 tỷ/ngày: {len(records)}"
-)
-if fundamental_scores.empty:
-    st.warning(
-        "Chưa có điểm Growth / Value / GARP thực tế. " + fundamental_error +
-        " Hệ thống không tự tạo điểm thay thế khi thiếu BCTC."
-    )
+# VCP is the primary and independent screening framework.
+vcp_data = pd.DataFrame(records)
+vcp_data = vcp_data[vcp_data["VCP"].isin(["VCP chuẩn", "VCP đang hình thành"])].copy()
+vcp_data = vcp_data.sort_values(
+    ["VCP", "VCP Score", "Relative Strength 120P", "GTGD TB 20P"],
+    key=lambda col: col.map({"VCP chuẩn": 0, "VCP đang hình thành": 1}) if col.name == "VCP" else col,
+    ascending=[True, False, False, False],
+    na_position="last",
+).reset_index(drop=True)
+
+rs_available = int(pd.DataFrame(records)["Relative Strength 20P"].notna().sum())
+rs120_available = int(pd.DataFrame(records)["Relative Strength 120P"].notna().sum())
+if market_frame is None or market_frame.empty or rs120_available == 0:
+    st.warning("Thiếu dữ liệu VN-Index/Relative Strength. VCP vẫn được phân tích cấu trúc giá, nhưng đánh giá xu hướng sẽ kém tin cậy.")
 else:
-    scored_count = int(fundamental_scores["VNS Quant Score"].notna().sum())
-    st.success(
-        f"Nguồn BCTC: {fundamental_source} • Đã nhận dữ liệu cho {len(fundamental_scores)} mã HOSE + HNX • "
-        f"{scored_count} mã đủ dữ liệu để xếp hạng tổng hợp."
-    )
+    index_source = market_frame.attrs.get("source", "Nguồn dự phòng")
+    st.success(f"VN-Index đã tải {len(market_frame)} phiên từ {index_source} • RS 120P: {rs120_available}/{len(records)} mã")
 
-technical = records_df.copy()
-technical["MA50 & MA150"] = (
-    (technical["Giá"] > technical["SMA50"]) &
-    (technical["SMA50"] > technical["SMA150"])
-)
-technical["RS tích cực"] = technical["Relative Strength 60P"] > 0
-vol_median = pd.to_numeric(technical["Volatility 20P"], errors="coerce").median()
-technical["Biến động ổn định"] = technical["Volatility 20P"] <= vol_median
-technical["Điểm kỹ thuật"] = (
-    technical["MA50 & MA150"].astype(int) +
-    technical["RS tích cực"].fillna(False).astype(int) +
-    technical["Biến động ổn định"].fillna(False).astype(int)
-)
-technical["Đánh giá kỹ thuật"] = np.select(
-    [technical["Điểm kỹ thuật"] >= 3, technical["Điểm kỹ thuật"] == 2],
-    ["Tốt", "Trung bình"], default="Yếu"
-)
-technical_view = technical[[
-    "Mã", "Giá", "SMA50", "SMA150", "Relative Strength 60P",
-    "Volatility 20P", "GTGD TB 20P", "Đánh giá kỹ thuật"
-]].copy()
+latest = pd.to_datetime(pd.DataFrame(records)["Ngày dữ liệu"]).max()
+st.caption(f"Dữ liệu mới nhất: {latest:%d/%m/%Y} • Mã tải được: {len(price_map)}/{len(UNIVERSE)} • KBS: {price_stats['kbs']} • Yahoo: {price_stats['yahoo']} • Đủ thanh khoản ≥2 tỷ/ngày: {len(records)} mã")
 
-if not fundamental_scores.empty:
-    ranked = fundamental_scores.merge(
-        technical_view[["Mã", "Giá", "Relative Strength 60P", "Đánh giá kỹ thuật"]],
-        on="Mã", how="left"
-    )
-    ranked = ranked[
-        (ranked["Fundamental Coverage"] >= 65) &
-        ranked["VNS Quant Score"].notna()
-    ].sort_values("VNS Quant Score", ascending=False).reset_index(drop=True)
-else:
-    ranked = pd.DataFrame()
+standard_count = int((vcp_data["VCP"] == "VCP chuẩn").sum())
+forming_count = int((vcp_data["VCP"] == "VCP đang hình thành").sum())
+breakout_count = int(vcp_data["VCP Breakout"].fillna(False).sum())
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("VCP chuẩn", standard_count)
+c2.metric("VCP đang hình thành", forming_count)
+c3.metric("Đang breakout", breakout_count)
+c4.metric("Tổng mã đạt VCP", len(vcp_data))
 
-tab0, tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-    "🏆 Top 20 tổng hợp", "🚀 Growth", "💎 Value", "⚖️ GARP",
-    "📈 Kỹ thuật riêng", "📚 Phương pháp", "🧪 Kiểm định"
-])
-
-def display_rank_table(frame, columns, key):
-    if frame.empty:
-        st.info("Chưa có mã đủ dữ liệu để xếp hạng trong nhóm này.")
-        return
-    view = frame[columns].copy()
-    st.dataframe(view, use_container_width=True, hide_index=True, key=key)
-
+tab0, tab1, tab2 = st.tabs(["🔎 Bộ lọc VCP", "📖 Phương pháp VCP", "🧪 Backtest"])
 
 with tab0:
-    st.subheader("Top 20 cổ phiếu Growth + Value + GARP")
+    st.subheader("Sàng lọc VCP theo Mark Minervini")
     st.caption(
-        "Xếp hạng theo 35% Growth + 25% Value + 40% GARP. "
-        "Điểm kỹ thuật được hiển thị riêng và không cộng vào Quant Score."
+        "VCP là tiêu chí sàng lọc chính. Hai trạng thái được hiển thị riêng: VCP chuẩn và VCP đang hình thành. "
+        "Vũ trụ gồm HOSE và HNX; danh sách cổ phiếu lấy từ KBS công khai; giá ưu tiên KBS, dự phòng Yahoo Finance; thanh khoản bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày. VCP chuẩn giữ tiêu chuẩn nghiêm ngặt; VCP đang hình thành là danh sách theo dõi sớm với điều kiện co hẹp linh hoạt hơn. Relative Strength là tiêu chí bổ trợ."
     )
-    if ranked.empty:
-        st.info("Chưa thể tạo Top 20: cần dữ liệu BCTC hợp lệ và đủ độ phủ từ KBS/FireAnt.")
+    if vcp_data.empty:
+        st.info("Chưa có cổ phiếu đạt VCP chuẩn hoặc VCP đang hình thành ở lần cập nhật dữ liệu này. Kiểm tra ngày dữ liệu, độ phủ mã và các điều kiện nhận diện.")
     else:
-        top20 = ranked.head(20).copy()
-        display_rank_table(
-            top20,
-            ["Mã", "Giá", "Growth Score", "Value Score", "GARP Score",
-             "VNS Quant Score", "Đánh giá", "Fundamental Coverage",
-             "Đánh giá kỹ thuật"],
-            "growth_value_top20"
+        cols = [
+            "Mã", "Giá", "VCP Số nhịp", "VCP Độ sâu",
+            "VCP Pivot", "VCP Cách Pivot", "VCP Chi tiết nhịp", "VCP Độ chặt 15P",
+            "VCP Tỷ lệ KL", "VCP Breakout", "Relative Strength 120P", "GTGD TB 20P"
+        ]
+
+        def show_vcp_group(group, heading, explanation):
+            st.markdown(f"**{heading}**")
+            st.caption(explanation)
+            if group.empty:
+                st.info("Chưa có mã nào thuộc nhóm này ở lần cập nhật hiện tại.")
+                return
+            view = group[cols].copy()
+            view["Giá"] = view["Giá"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            view["VCP Pivot"] = view["VCP Pivot"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            for col in ["VCP Cách Pivot", "VCP Độ chặt 15P", "VCP Tỷ lệ KL", "Relative Strength 120P"]:
+                view[col] = view[col].map(lambda x: f"{x:.1%}" if pd.notna(x) else "—")
+            view["GTGD TB 20P"] = view["GTGD TB 20P"].map(lambda x: f"{x:,.0f}" if pd.notna(x) else "—")
+            st.dataframe(view, use_container_width=True, hide_index=True)
+
+        standard = vcp_data[vcp_data["VCP"] == "VCP chuẩn"].copy()
+        forming = vcp_data[vcp_data["VCP"] == "VCP đang hình thành"].copy()
+        show_vcp_group(
+            standard, "VCP CHUẨN",
+            "Mẫu hình đạt bộ điều kiện nghiêm ngặt hơn; ưu tiên theo dõi điểm pivot và tín hiệu breakout."
+        )
+        st.divider()
+        show_vcp_group(
+            forming, "VCP ĐANG HÌNH THÀNH",
+            "Mẫu hình co hẹp sớm, chưa xác nhận đầy đủ như VCP chuẩn; đưa vào danh sách theo dõi, không xem là tín hiệu mua."
         )
         st.download_button(
-            "Tải Top 20 CSV", top20.to_csv(index=False).encode("utf-8-sig"),
-            "vns_quant_growth_value_garp_top20.csv", "text/csv",
-            key="download_growth_value_top20"
+            "Tải danh sách tổng hợp VCP CSV",
+            vcp_data.to_csv(index=False).encode("utf-8-sig"),
+            "vns_quant_vcp.csv", "text/csv", key="download_vcp"
         )
-        selected = st.selectbox("Phân tích chi tiết mã trong Top 20", top20["Mã"].tolist())
-        detail = top20[top20["Mã"] == selected].iloc[0]
-        a, b, c, d = st.columns(4)
-        a.metric("Growth", f'{detail["Growth Score"]:.1f}/100')
-        b.metric("Value", f'{detail["Value Score"]:.1f}/100')
-        c.metric("GARP", f'{detail["GARP Score"]:.1f}/100')
-        d.metric("VNS Quant", f'{detail["VNS Quant Score"]:.1f}/100')
-        st.write({
-            "Doanh thu tăng trưởng": detail.get("Doanh thu tăng trưởng"),
-            "LNST tăng trưởng": detail.get("LNST tăng trưởng"),
-            "EPS tăng trưởng": detail.get("EPS tăng trưởng"),
-            "ROE": detail.get("ROE"),
-            "P/E": detail.get("P/E"),
-            "P/B": detail.get("P/B"),
-            "PEG": detail.get("PEG"),
-            "CFO / LNST": detail.get("CFO/ LN"),
-            "Nợ / Vốn chủ": detail.get("Nợ/VCSH"),
-            "Độ phủ dữ liệu": detail.get("Fundamental Coverage"),
-            "Đánh giá kỹ thuật riêng": detail.get("Đánh giá kỹ thuật"),
-        })
+
+        st.divider()
+        st.subheader("Biểu đồ kiểm tra mô hình VCP")
+        chart_symbols = vcp_data["Mã"].dropna().astype(str).tolist()
+        selected_symbol = st.selectbox(
+            "Chọn cổ phiếu để xem biểu đồ",
+            chart_symbols,
+            key="vcp_chart_symbol"
+        )
+        chart_frame = price_map.get(selected_symbol)
+        if chart_frame is None or chart_frame.empty:
+            st.warning("Không có dữ liệu giá để vẽ biểu đồ cho mã này.")
+        else:
+            import plotly.graph_objects as go
+            from plotly.subplots import make_subplots
+
+            chart_data = chart_frame.tail(180).copy()
+            chart_data["MA50"] = chart_frame["Close"].rolling(50).mean().reindex(chart_data.index)
+            chart_data["MA150"] = chart_frame["Close"].rolling(150).mean().reindex(chart_data.index)
+            chart_data["MA200"] = chart_frame["Close"].rolling(200).mean().reindex(chart_data.index)
+            chart_vcp = detect_vcp(chart_frame)
+            fig = make_subplots(
+                rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04,
+                row_heights=[0.72, 0.28]
+            )
+            fig.add_trace(go.Candlestick(
+                x=chart_data.index, open=chart_data["Open"], high=chart_data["High"],
+                low=chart_data["Low"], close=chart_data["Close"], name="Giá"
+            ), row=1, col=1)
+            for ma_name, ma_color in [("MA50", "#f59e0b"), ("MA150", "#3b82f6"), ("MA200", "#a855f7")]:
+                fig.add_trace(go.Scatter(
+                    x=chart_data.index, y=chart_data[ma_name], mode="lines",
+                    name=ma_name, line={"width": 1.3, "color": ma_color}
+                ), row=1, col=1)
+            if pd.notna(chart_vcp.get("pivot")):
+                fig.add_hline(
+                    y=float(chart_vcp["pivot"]), line_dash="dash",
+                    line_color="#d97706", annotation_text="Pivot",
+                    row=1, col=1
+                )
+            contractions = chart_vcp.get("contractions", [])
+            peak_x, peak_y, trough_x, trough_y = [], [], [], []
+            for i, leg in enumerate(contractions, start=1):
+                peak_x.append(leg["peak_date"]); peak_y.append(leg["peak"])
+                trough_x.append(leg["trough_date"]); trough_y.append(leg["trough"])
+            if peak_x:
+                fig.add_trace(go.Scatter(
+                    x=peak_x, y=peak_y, mode="markers+text",
+                    text=[f"Đỉnh N{i}" for i in range(1, len(peak_x)+1)],
+                    textposition="top center", name="Đỉnh nhịp",
+                    marker={"symbol": "triangle-down", "size": 10, "color": "#dc2626"}
+                ), row=1, col=1)
+                fig.add_trace(go.Scatter(
+                    x=trough_x, y=trough_y, mode="markers+text",
+                    text=[f"Đáy N{i}" for i in range(1, len(trough_x)+1)],
+                    textposition="bottom center", name="Đáy nhịp",
+                    marker={"symbol": "triangle-up", "size": 10, "color": "#16a34a"}
+                ), row=1, col=1)
+            fig.add_trace(go.Bar(
+                x=chart_data.index, y=chart_data["Volume"], name="Khối lượng",
+                marker_color="#64748b"
+            ), row=2, col=1)
+            fig.update_layout(
+                title=f"{selected_symbol} • {chart_vcp['label']}",
+                height=760, xaxis_rangeslider_visible=False,
+                legend_orientation="h", legend_y=1.02,
+                margin={"l": 10, "r": 10, "t": 75, "b": 10},
+                hovermode="x unified"
+            )
+            fig.update_yaxes(title_text="Giá (VND)", row=1, col=1)
+            fig.update_yaxes(title_text="Khối lượng", row=2, col=1)
+            st.plotly_chart(fig, use_container_width=True)
+            if contractions:
+                leg_table = pd.DataFrame([{
+                    "Nhịp": f"N{i+1}",
+                    "Ngày đỉnh": pd.to_datetime(x["peak_date"]).strftime("%d/%m/%Y"),
+                    "Giá đỉnh": x["peak"],
+                    "Ngày đáy": pd.to_datetime(x["trough_date"]).strftime("%d/%m/%Y"),
+                    "Giá đáy": x["trough"],
+                    "Biên độ co hẹp": x["depth"],
+                    "Thời gian (phiên)": x["duration"]
+                } for i, x in enumerate(contractions)])
+                st.dataframe(
+                    leg_table.style.format({
+                        "Giá đỉnh": "{:,.0f}", "Giá đáy": "{:,.0f}",
+                        "Biên độ co hẹp": "{:.1%}"
+                    }),
+                    use_container_width=True, hide_index=True
+                )
+            else:
+                st.info("Thuật toán chưa xác nhận được nhịp co hẹp hoàn chỉnh cho mã này.")
 
 
 with tab1:
-    st.subheader("Growth – doanh nghiệp tăng trưởng")
-    if not fundamental_scores.empty:
-        growth = fundamental_scores[
-            fundamental_scores["Fundamental Coverage"] >= 55
-        ].sort_values("Growth Score", ascending=False).head(20)
-        display_rank_table(
-            growth,
-            ["Mã", "Doanh thu tăng trưởng", "LNST tăng trưởng", "EPS tăng trưởng",
-             "ROE", "Biên LN gộp", "Growth Score", "Fundamental Coverage"],
-            "growth_rank"
-        )
-    else:
-        st.info("Chưa nhận được BCTC hợp lệ từ nguồn dữ liệu.")
+    st.markdown("""
+    **VCP theo Mark Minervini — hai trạng thái:**
+
+    - **VCP chuẩn:** xu hướng kiểu Trend Template (giá trên MA50, MA50 trên MA150, MA150 trên MA200, MA200 đi lên; giá nằm trong vùng 25% so với đỉnh 52 tuần và cao hơn ít nhất 25% so với đáy 52 tuần), tối thiểu 2 nhịp co hẹp giảm dần, khối lượng co lại, nền 15 phiên chặt không quá 8%, giá cách Pivot không quá 8%.
+    - **VCP đang hình thành:** xu hướng tăng sớm hơn, tối thiểu 2 nhịp co hẹp giảm dần, độ chặt tối đa 12%, có dấu hiệu cạn cung qua volume hoặc ATR và ở gần Pivot.
+    - **Pivot:** đỉnh của nhịp co hẹp cuối; breakout được đánh dấu riêng khi giá vượt Pivot không quá 5% với khối lượng phiên ít nhất 1,4 lần trung bình 50 phiên.
+    - **Thời gian:** dùng tối đa 126 phiên gần nhất (xấp xỉ 6 tháng) để nhận diện cấu trúc, nhưng cần lịch sử dài hơn để kiểm tra MA150/MA200 và vùng đỉnh/đáy 52 tuần.
+    - **Relative Strength:** so sánh hiệu suất 120 phiên với VN-Index; đây là proxy, chưa phải RS Rating percentile chính thức của Minervini.
+    - **Thanh khoản:** bình quân giá trị giao dịch 20 phiên tối thiểu 2 tỷ đồng/ngày.
+    - **Phạm vi:** HOSE và HNX. Nguồn danh sách ưu tiên SSI FastConnect, dự phòng KBS; giá ưu tiên KBS công khai, dự phòng Yahoo Finance; có thể thiếu dữ liệu ở một số mã.
+    - **Lưu ý:** nhận diện swing tự động là phép xấp xỉ kỹ thuật, cần kiểm tra biểu đồ trước khi ra quyết định.
+    """)
+    st.write(f"Danh sách mã từ nguồn: {len(UNIVERSE)}")
+    st.write(f"Mã tải được: {len(price_map)}")
+    st.write(f"Mã đủ dữ liệu và thanh khoản: {len(records)}")
+    if failed:
+        st.write("Mã thiếu dữ liệu giá: " + ", ".join(failed))
+
+st.caption("VNS Quant 4.0 • VCP theo Mark Minervini • Không tự động đặt lệnh")
 
 
 with tab2:
-    st.subheader("Value – doanh nghiệp có định giá hấp dẫn")
-    if not fundamental_scores.empty:
-        value = fundamental_scores[
-            fundamental_scores["Fundamental Coverage"] >= 55
-        ].sort_values("Value Score", ascending=False).head(20)
-        display_rank_table(
-            value,
-            ["Mã", "P/E", "P/B", "ROE", "CFO/ LN", "Nợ/VCSH",
-             "Value Score", "Fundamental Coverage"],
-            "value_rank"
-        )
-    else:
-        st.info("Chưa nhận được BCTC hợp lệ từ nguồn dữ liệu.")
-
-
-with tab3:
-    st.subheader("GARP – tăng trưởng với giá hợp lý")
-    if not fundamental_scores.empty:
-        garp = fundamental_scores[
-            fundamental_scores["Fundamental Coverage"] >= 55
-        ].sort_values("GARP Score", ascending=False).head(20)
-        display_rank_table(
-            garp,
-            ["Mã", "EPS tăng trưởng", "Doanh thu tăng trưởng", "ROE",
-             "P/E", "PEG", "GARP Score", "Fundamental Coverage"],
-            "garp_rank"
-        )
-    else:
-        st.info("Chưa nhận được BCTC hợp lệ từ nguồn dữ liệu.")
-
-
-with tab4:
-    st.subheader("Bộ lọc kỹ thuật – lớp xác định thời điểm")
+    st.subheader("Kiểm định cuốn chiếu 20 phiên")
     st.caption(
-        "Không tham gia tính Growth / Value / GARP hoặc VNS Quant Score. "
-        "Dùng riêng để đánh giá xu hướng, sức mạnh tương đối và độ ổn định giá."
+        "Mỗi lần tái cân bằng, mô hình tính lại 5 nhóm nhân tố bằng dữ liệu có sẵn đến ngày đó, "
+        "chọn các mã Quant Score cao nhất rồi đo lợi suất 20 phiên tiếp theo. Các giai đoạn không chồng lấn."
     )
-    st.dataframe(
-        technical_view.sort_values(
-            ["Đánh giá kỹ thuật", "Relative Strength 60P"],
-            ascending=[True, False], na_position="last"
-        ),
-        use_container_width=True, hide_index=True
+    cost_bps = st.number_input(
+        "Chi phí giao dịch giả định mỗi chiều (điểm cơ bản)",
+        min_value=0, max_value=100, value=15, step=5,
+        help="15 bps = 0,15% trên giá trị giao dịch mỗi chiều; đây là giả định, không phải báo giá phí thực tế."
     )
-    if not technical.empty:
-        chart_symbol = st.selectbox(
-            "Chọn mã xem biểu đồ kỹ thuật",
-            technical["Mã"].astype(str).tolist(), key="technical_chart_symbol"
-        )
-        chart_frame = price_map.get(chart_symbol)
-        if chart_frame is not None and not chart_frame.empty:
-            import plotly.graph_objects as go
-            from plotly.subplots import make_subplots
-            chart = chart_frame.tail(250).copy()
-            chart["MA50"] = chart_frame["Close"].rolling(50).mean().reindex(chart.index)
-            chart["MA150"] = chart_frame["Close"].rolling(150).mean().reindex(chart.index)
-            chart["MA200"] = chart_frame["Close"].rolling(200).mean().reindex(chart.index)
-            fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
-                                vertical_spacing=0.04, row_heights=[0.72, 0.28])
-            fig.add_trace(go.Candlestick(
-                x=chart.index, open=chart["Open"], high=chart["High"],
-                low=chart["Low"], close=chart["Close"], name="Giá"
-            ), row=1, col=1)
-            for name in ["MA50", "MA150", "MA200"]:
-                fig.add_trace(go.Scatter(
-                    x=chart.index, y=chart[name], mode="lines", name=name
-                ), row=1, col=1)
-            fig.add_trace(go.Bar(
-                x=chart.index, y=chart["Volume"], name="Khối lượng"
-            ), row=2, col=1)
-            fig.update_layout(
-                title=f"{chart_symbol} • Technical overlay",
-                height=650, xaxis_rangeslider_visible=False,
-                hovermode="x unified", legend_orientation="h"
+    if st.button("▶️ Chạy walk-forward backtest", type="primary"):
+        bt = run_walk_forward(price_map, max_positions=max_positions, cost_bps=cost_bps, market_frame=market_frame)
+        if bt.empty:
+            st.warning("Chưa đủ dữ liệu lịch sử để kiểm định. Cần tối thiểu khoảng 140 phiên.")
+        else:
+            strat = performance_stats(bt["Lợi suất chiến lược"])
+            bench = performance_stats(bt["Lợi suất rổ đều trọng số"])
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("CAGR chiến lược", f"{strat.get('CAGR', np.nan):.1%}" if pd.notna(strat.get("CAGR", np.nan)) else "—")
+            c2.metric("Max drawdown", f"{strat.get('MaxDD', np.nan):.1%}" if pd.notna(strat.get("MaxDD", np.nan)) else "—")
+            c3.metric("Sharpe", f"{strat.get('Sharpe', np.nan):.2f}" if pd.notna(strat.get("Sharpe", np.nan)) else "—")
+            c4.metric("Số kỳ kiểm định", f"{strat.get('Periods', 0):.0f}")
+            b1, b2, b3 = st.columns(3)
+            b1.metric("CAGR rổ đều trọng số", f"{bench.get('CAGR', np.nan):.1%}" if pd.notna(bench.get("CAGR", np.nan)) else "—")
+            b2.metric("Tỷ lệ kỳ dương", f"{strat.get('Win rate', np.nan):.1%}" if pd.notna(strat.get("Win rate", np.nan)) else "—")
+            b3.metric("Biến động năm hóa", f"{strat.get('Volatility', np.nan):.1%}" if pd.notna(strat.get("Volatility", np.nan)) else "—")
+            chart = bt.set_index("Ngày kết thúc")[["NAV chiến lược", "NAV rổ tham chiếu"]]
+            st.line_chart(chart, use_container_width=True)
+            st.dataframe(bt, use_container_width=True, hide_index=True)
+            st.download_button(
+                "Tải kết quả backtest CSV",
+                bt.to_csv(index=False).encode("utf-8-sig"),
+                "vns_quant_walk_forward.csv", "text/csv"
             )
-            st.plotly_chart(fig, use_container_width=True)
-
-
-with tab5:
-    st.subheader("Phương pháp Growth + Value + GARP")
-    st.markdown("""
-    **Phạm vi và kỳ đầu tư**
-    - Vũ trụ: cổ phiếu phổ thông HOSE + HNX.
-    - Thanh khoản tối thiểu: giá trị giao dịch bình quân 20 phiên ≥ 2 tỷ đồng/ngày.
-    - Kỳ đầu tư nghiên cứu: 6–12 tháng.
-    - Đầu ra: Top 20 cổ phiếu có điểm tổng hợp cao nhất.
-    
-    **Trọng số VNS Quant Score**
-    - Growth Score: 35%.
-    - Value Score: 25%.
-    - GARP Score: 40%.
-    - Lớp kỹ thuật độc lập, không cộng điểm tổng hợp và không loại doanh nghiệp tốt chỉ vì xu hướng ngắn hạn.
-    
-    **Growth Score**
-    - Doanh thu tăng trưởng 20%; LNST tăng trưởng 25%; EPS tăng trưởng 25%;
-      ROE 15%; biên lợi nhuận gộp 10%; chất lượng dòng tiền 5%.
-    
-    **Value Score**
-    - P/E so với ngành 25%; P/B so với ngành 15%; ROE 15%;
-      CFO/LNST 20%; nợ/vốn chủ 10%; tăng trưởng lợi nhuận 15%.
-    
-    **GARP Score**
-    - LNST tăng trưởng 20%; doanh thu tăng trưởng 10%; EPS tăng trưởng 10%;
-      ROE 20%; PEG so với ngành 25%; CFO/LNST 15%.
-    
-    **Kiểm soát chất lượng dữ liệu**
-    - Chỉ chấm điểm khi có trường dữ liệu thực tế; không thay dữ liệu thiếu bằng 0 hoặc 50.
-    - Điểm tổng hợp chỉ được tạo khi cả ba điểm thành phần tồn tại.
-    - Cần tối thiểu 65% độ phủ chỉ tiêu để vào Top 20.
-    - Định giá được xếp hạng tương đối trong ngành; tránh so P/E ngân hàng với doanh nghiệp sản xuất.
-    - Ngân hàng, bảo hiểm và chứng khoán có cấu trúc BCTC riêng; các chỉ tiêu không phù hợp sẽ để trống, không áp công thức doanh nghiệp sản xuất.
-    
-    **Nguồn dữ liệu BCTC**
-    - Mặc định: KBS public API, lấy BCTC quý, chỉ tiêu tài chính, dòng tiền và bảng cân đối; không cần tài khoản SSI.
-    - Có thể cấu hình FIREANT_ACCESS_TOKEN (OAuth2, scope symbols-read) để dùng FireAnt thay KBS.
-    - Khi nguồn dữ liệu lỗi hoặc thiếu chỉ tiêu, hệ thống không tự tạo điểm giả.
-    
-    **Giới hạn**
-    - Điểm số hiện là bộ lọc định lượng minh bạch, chưa phải mô hình đã được chứng minh có lợi nhuận vượt trội.
-    - API snapshot hiện tại không đủ để backtest point-in-time 6–12 tháng; cần lịch sử ngày công bố BCTC và dữ liệu giá dài hơn.
-    """)
-
-
-with tab6:
-    st.subheader("Kiểm định chiến lược 6–12 tháng")
-    st.warning(
-        "Chưa bật backtest Growth / Value / GARP vì cần dữ liệu BCTC point-in-time "
-        "(chỉ tiêu đúng theo ngày công bố tại từng thời điểm). Dùng BCTC hiện tại để "
-        "kiểm định quá khứ sẽ gây look-ahead bias và làm kết quả sai lệch."
-    )
-    st.write("Điều kiện để mở backtest chính thức:")
-    st.markdown("""
-    1. Có lịch sử báo cáo tài chính kèm ngày công bố thực tế.
-    2. Có dữ liệu giá điều chỉnh tối thiểu 5 năm và cả mã đã hủy niêm yết nếu có.
-    3. Tái cân bằng theo tháng hoặc quý; đo hiệu suất sau 6 và 12 tháng.
-    4. Bao gồm phí, thuế, trượt giá, thanh khoản và giới hạn giá.
-    5. So sánh riêng Growth, Value, GARP, danh mục tổng hợp và VN-Index.
-    """)
-    st.caption("Không hiển thị kết quả backtest giả hoặc dùng mô hình kỹ thuật cũ thay cho chiến lược cơ bản.")
-
-
-st.caption("VNS Quant Growth + Value + GARP • Horizon 6–12 tháng • Top 20 • Technical overlay riêng")
+            st.caption(
+                "Lưu ý: kết quả chỉ là kiểm định sơ bộ trên dữ liệu Yahoo Finance hiện có; "
+                "rổ mã cố định hiện tại có survivorship bias, chưa có dữ liệu point-in-time, "
+                "chưa mô phỏng đầy đủ thuế, phí thực tế, trượt giá, thanh khoản và giới hạn giá. "
+                "Rổ đều trọng số chỉ là mốc tham chiếu nội bộ, không phải VN-Index. "
+                "Không dùng kết quả này làm cam kết hoặc tín hiệu mua bán."
+            )
+    else:
+        st.info("Nhấn nút để chạy kiểm định trên dữ liệu lịch sử đang tải. Backtest chỉ chạy khi anh chủ động yêu cầu.")
