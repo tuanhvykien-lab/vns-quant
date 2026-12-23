@@ -224,29 +224,27 @@ def detect_vcp(frame, rs120=np.nan):
                     "status": "Đang hình thành",
                 })
 
-    # Re-anchor N1 to the true left-side high of the base. The 5-session
-    # pivot detector can miss the first peak when it is part of a short plateau
-    # or when nearby candles create an intervening minor swing. Search a bounded
-    # 30-session window before the first detected peak through its first trough,
-    # then use the highest traded High as N1 if it is higher than the local pivot.
+    # Re-anchor N1 to the highest High in the entire left side of the
+    # six-month base, up to the first detected pullback trough. A 30-session
+    # lookback was too narrow and could leave an earlier, higher N1 (e.g. a
+    # plateau peak) untouched. The first trough remains the endpoint of leg 1.
     if contractions:
         first_leg = contractions[0]
-        anchor_start = max(0, int(first_leg["peak_i"]) - 30)
+        anchor_start = 0
         anchor_end = int(first_leg["trough_i"])
-        if anchor_end >= anchor_start:
-            anchor_window = high.iloc[anchor_start:anchor_end + 1]
-            if not anchor_window.empty and anchor_window.notna().any():
-                anchor_i = int(np.nanargmax(anchor_window.to_numpy())) + anchor_start
-                anchor_price = float(high.iloc[anchor_i])
-                if anchor_i <= anchor_end and anchor_price > float(first_leg["peak"]):
-                    first_leg["peak_i"] = anchor_i
-                    first_leg["peak_date"] = data.index[anchor_i]
-                    first_leg["peak"] = anchor_price
-                    first_leg["depth"] = (anchor_price - float(first_leg["trough"])) / anchor_price
-                    first_leg["duration"] = int(first_leg["trough_i"] - anchor_i)
-                    first_leg["left_anchor"] = True
-                else:
-                    first_leg["left_anchor"] = False
+        anchor_window = high.iloc[anchor_start:anchor_end + 1]
+        if not anchor_window.empty and anchor_window.notna().any():
+            anchor_i = int(np.nanargmax(anchor_window.to_numpy()))
+            anchor_price = float(high.iloc[anchor_i])
+            if anchor_i < int(first_leg["trough_i"]) and anchor_price >= float(first_leg["peak"]):
+                first_leg["peak_i"] = anchor_i
+                first_leg["peak_date"] = data.index[anchor_i]
+                first_leg["peak"] = anchor_price
+                first_leg["depth"] = (anchor_price - float(first_leg["trough"])) / anchor_price
+                first_leg["duration"] = int(first_leg["trough_i"] - anchor_i)
+                first_leg["left_anchor"] = True
+            else:
+                first_leg["left_anchor"] = False
 
     contractions = contractions[-4:]
     depths = [x["depth"] for x in contractions]
