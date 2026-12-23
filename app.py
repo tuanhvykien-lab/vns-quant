@@ -282,7 +282,12 @@ def detect_vcp(frame, rs120=np.nan):
     near_pivot = bool(pd.notna(pivot_distance) and -0.03 <= pivot_distance <= 0.08)
     breakout = bool(pd.notna(pivot) and last >= pivot and last <= pivot*1.05 and volume.iloc[-1] >= 1.4*max(vol_base, 1))
     recent_final = final_age <= 20
-    strict = bool(prior_uptrend and strict_trend and descending and count >= 3 and recent_final and volume_dry and tightness <= 0.07 and near_pivot)
+    final_leg_completed = bool(count and contractions[-1].get("status") == "Hoàn thành")
+    strict = bool(
+        prior_uptrend and strict_trend and descending and count >= 3
+        and final_leg_completed and recent_final and volume_dry
+        and tightness <= 0.07 and near_pivot
+    )
     # Early-forming VCP is a watchlist setup, so use wider tolerances than strict VCP.
     forming_age = final_age <= 45
     forming = bool(
