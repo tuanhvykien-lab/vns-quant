@@ -269,11 +269,11 @@ c1, c2, c3, c4 = st.columns(4)
 c1.metric("Mã đạt bộ lọc", len(results))
 c2.metric("Mã có dữ liệu giá", len(price_map))
 c3.metric("Thiếu dữ liệu", len(failed))
-c4.metric("Ngưỡng đi ngang", f"{sideways_limit:.0f}%")
+c4.metric("Ngưỡng biên độ MA", f"< {sideways_limit:.0f}%")
 
 if results.empty:
     st.info(
-        "Chưa có mã đạt đầy đủ điều kiện. Có thể kiểm tra lại dữ liệu, ngưỡng thanh khoản hoặc biên độ đi ngang. "
+        "Chưa có mã đạt đủ điều kiện biên độ đi ngang của cả ba đường MA. "
         "Không tự nới điều kiện để tạo kết quả."
     )
 else:
@@ -283,13 +283,12 @@ else:
     for column in ("MA20 biên độ 6T", "MA50 biên độ 6T", "MA200 biên độ 6T"):
         display[column] = display[column].map(lambda value: f"{value:+.1%}")
     display["GTGD TB 20P"] = display["GTGD TB 20P"].map(lambda value: f"{value / 1_000_000_000:,.2f}")
-    display["Ngày giao cắt"] = pd.to_datetime(display["Ngày giao cắt"]).dt.strftime("%d/%m/%Y")
     display["Ngày dữ liệu"] = pd.to_datetime(display["Ngày dữ liệu"]).dt.strftime("%d/%m/%Y")
     st.dataframe(display, use_container_width=True, hide_index=True)
     st.download_button(
-        "Tải danh sách Golden Cross CSV",
+        "Tải danh sách cổ phiếu tích lũy CSV",
         results.to_csv(index=False).encode("utf-8-sig"),
-        "vns_quant_golden_cross.csv",
+        "vns_quant_ma_consolidation.csv",
         "text/csv"
     )
 
@@ -323,10 +322,10 @@ else:
 
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
-    - **Điều kiện duy nhất:** MA20, MA50 và MA200 đều có biên độ toàn phần dưới ngưỡng trong 126 phiên gần nhất (xấp xỉ 6 tháng).
-    - **Đi ngang trước giao cắt:** tại đúng ngày giao cắt, Từng đường MA20, MA50 và MA200 được kiểm tra biên độ cao nhất/thấp nhất trong 126 phiên gần nhất (xấp xỉ 6 tháng); cả ba phải nhỏ hơn 15% (hoặc ngưỡng chỉnh ở thanh bên). Cả bốn mức thay đổi đều phải nằm trong khoảng ±10%.
-    -     - **Vũ trụ:** lấy danh sách HOSE, HNX và UPCoM từ KBS nếu trường sàn được API công bố đầy đủ. Cần kiểm tra số lượng từng sàn hiển thị phía trên.
+    - **Điều kiện lọc:** MA20, MA50 và MA200 đều có biên độ toàn phần nhỏ hơn ngưỡng đang chọn trong 126 phiên gần nhất (xấp xỉ 6 tháng).
+    - **Cách tính:** (giá trị MA cao nhất / giá trị MA thấp nhất − 1) × 100%. Cả ba đường MA phải nhỏ hơn 15% theo mặc định.
+    - Không yêu cầu MA50 cắt MA200, không yêu cầu giá nằm trên các đường MA và không áp dụng ngưỡng thanh khoản tối thiểu.
     - **Dữ liệu:** KBS công khai là nguồn chính, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu điều chỉnh.
-    - Bộ lọc chỉ nhận diện điều kiện kỹ thuật, không phải khuyến nghị mua bán.
+    - Bộ lọc chỉ nhận diện trạng thái tích lũy kỹ thuật, không phải khuyến nghị mua bán.
     """)
 st.caption("VNS Quant – MA Consolidation • Bộ lọc kỹ thuật độc lập")
