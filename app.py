@@ -172,7 +172,7 @@ def load_prices(symbols):
     return frames, sorted(set(failed)), stats
 
 
-def analyze_golden_cross(symbol, frame):
+def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0):
     """Find a fresh MA50/MA200 bullish cross after 3-6 months of sideways MAs."""
     if frame is None or len(frame) < 330:
         return None
@@ -184,7 +184,7 @@ def analyze_golden_cross(symbol, frame):
 
     valid_cross = (ma50 > ma200) & (ma50.shift(1) <= ma200.shift(1))
     # Use the latest 20 completed trading sessions, excluding today's partial candle if applicable.
-    recent_start = max(1, len(data) - 20)
+    recent_start = max(1, len(data) - int(cross_window))
     cross_positions = np.flatnonzero(valid_cross.fillna(False).to_numpy())
     cross_positions = [int(pos) for pos in cross_positions if recent_start <= pos < len(data)]
     if not cross_positions:
@@ -207,7 +207,7 @@ def analyze_golden_cross(symbol, frame):
         change_6m = float(current_at_cross / value_6m - 1)
         sideways_changes[name] = (change_3m, change_6m)
 
-    if any(abs(change) > 0.10 for changes in sideways_changes.values() for change in changes):
+    if any(abs(change) > float(sideways_limit_pct) / 100.0 for changes in sideways_changes.values() for change in changes):
         return None
 
     latest_close = close.iloc[-1]
@@ -271,7 +271,7 @@ progress = st.progress(0, text="Đang kiểm tra Golden Cross…")
 status_text = st.empty()
 items = list(price_map.items())
 with ThreadPoolExecutor(max_workers=8) as pool:
-    futures = {pool.submit(analyze_golden_cross, symbol, frame): symbol for symbol, frame in items}
+    futures = {pool.submit(analyze_golden_cross, symbol, frame, cross_window, sideways_limit): symbol for symbol, frame in items}
     for done, future in enumerate(as_completed(futures), start=1):
         try:
             record = future.result()
