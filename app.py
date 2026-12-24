@@ -7,7 +7,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title="VNS Quant – Golden Cross", page_icon="📈", layout="wide")
+st.set_page_config(page_title="VNS Quant – MA Sideways", page_icon="📈", layout="wide")
 
 KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
 KBS_HEADERS = {
@@ -173,7 +173,7 @@ def load_prices(symbols):
 
 
 def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0):
-    """Find a fresh MA50/MA200 bullish cross after six months of narrow MA ranges."""
+    """Screen stocks with MA50 and MA200 moving in a narrow range over six months."""
     if frame is None or len(frame) < 330:
         return None
     data = frame.copy().sort_index()
@@ -182,21 +182,10 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0
     ma50 = close.rolling(50, min_periods=50).mean()
     ma200 = close.rolling(200, min_periods=200).mean()
 
-    valid_cross = (ma50 > ma200) & (ma50.shift(1) <= ma200.shift(1))
-    recent_start = max(1, len(data) - int(cross_window))
-    cross_positions = np.flatnonzero(valid_cross.fillna(False).to_numpy())
-    cross_positions = [int(pos) for pos in cross_positions if recent_start <= pos < len(data)]
-    if not cross_positions:
-        return None
-
-    cross_pos = cross_positions[-1]
-    if cross_pos < 125:
-        return None
-
-    # Full high-low range of each MA over 126 sessions ending on the cross date.
+    # Measure the full high-low range over the latest 126 trading sessions.
     sideways_ranges = {}
     for name, ma in (("MA50", ma50), ("MA200", ma200)):
-        window = ma.iloc[cross_pos - 125:cross_pos + 1].dropna()
+        window = ma.tail(126).dropna()
         if len(window) < 126 or window.min() <= 0:
             return None
         sideways_ranges[name] = float((window.max() / window.min() - 1.0) * 100.0)
@@ -211,14 +200,10 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0
     if not (latest_close > latest_ma20 and latest_close > latest_ma50 and latest_close > latest_ma200):
         return None
 
-    cross_date = data.index[cross_pos]
     latest_date = data.index[-1]
-    days_since_cross = len(data) - 1 - cross_pos
     avg_value_20 = (close * pd.to_numeric(data["Volume"], errors="coerce")).tail(20).mean()
     return {
         "Mã": symbol,
-        "Ngày giao cắt": cross_date,
-        "Số phiên từ giao cắt": int(days_since_cross),
         "Ngày dữ liệu": latest_date,
         "Giá đóng cửa": float(latest_close),
         "MA20": float(latest_ma20),
@@ -229,12 +214,11 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0
         "GTGD TB 20P": float(avg_value_20) if pd.notna(avg_value_20) else np.nan,
     }
 
-st.title("📈 VNS Quant – Golden Cross")
-st.caption("MA50 vừa cắt lên MA200 sau giai đoạn đi ngang 3–6 tháng; giá hiện tại nằm trên MA20, MA50 và MA200.")
+st.title("📈 VNS Quant – MA Sideways")
+st.caption("MA50 và MA200 có biên độ dao động không quá ngưỡng trong 6 tháng gần nhất; giá hiện tại nằm trên MA20, MA50 và MA200.")
 
 with st.sidebar:
     st.header("Điều kiện bộ lọc")
-    cross_window = st.number_input("Giao cắt trong số phiên gần nhất", min_value=1, max_value=30, value=20, step=1)
     sideways_limit = st.number_input("Biên độ đi ngang tối đa (%)", min_value=1.0, max_value=20.0, value=15.0, step=1.0)
     min_turnover = st.number_input("GTGD bình quân 20 phiên tối thiểu (tỷ đồng/ngày)", min_value=0.0, max_value=100.0, value=2.0, step=0.5)
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
@@ -257,7 +241,7 @@ progress = st.progress(0, text="Đang kiểm tra Golden Cross…")
 status_text = st.empty()
 items = list(price_map.items())
 with ThreadPoolExecutor(max_workers=8) as pool:
-    futures = {pool.submit(analyze_golden_cross, symbol, frame, cross_window, sideways_limit): symbol for symbol, frame in items}
+    futures = {pool.submit(analyze_golden_cross, symbol, frame, 20, sideways_limit): symbol for symbol, frame in items}
     for done, future in enumerate(as_completed(futures), start=1):
         try:
             record = future.result()
@@ -277,8 +261,8 @@ eligible = [
 results = pd.DataFrame(eligible)
 if not results.empty:
     results = results.sort_values(
-        ["Số phiên từ giao cắt", "GTGD TB 20P"],
-        ascending=[True, False]
+        ["GTGD TB 20P"],
+        ascending=[False]
     ).reset_index(drop=True)
 
 latest_dates = [frame.index.max() for frame in price_map.values() if frame is not None and not frame.empty]
@@ -349,12 +333,12 @@ else:
 
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
-    - **Golden Cross:** MA50 chuyển từ bằng/thấp hơn MA200 sang cao hơn MA200; tín hiệu phải xuất hiện trong 20 phiên gần nhất.
-    - **Đi ngang trước giao cắt:** tại đúng ngày giao cắt, MA50 và MA200 được kiểm tra biên độ cao nhất/thấp nhất trong 126 phiên (xấp xỉ 6 tháng) kết thúc tại ngày giao cắt. Cả bốn mức thay đổi đều phải nằm trong khoảng ±10%.
+    - **Không yêu cầu MA50 phải cắt lên MA200.**
+    - **Đi ngang trước giao cắt:** tại đúng ngày giao cắt, MA50 và MA200 được kiểm tra biên độ cao nhất/thấp nhất trong 126 phiên gần nhất (xấp xỉ 6 tháng). Cả bốn mức thay đổi đều phải nằm trong khoảng ±10%.
     - **Xác nhận giá:** giá đóng cửa mới nhất phải cao hơn đồng thời MA20, MA50 và MA200.
     - **Thanh khoản:** mặc định GTGD bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày; có thể chỉnh ở thanh bên.
     - **Vũ trụ:** lấy danh sách HOSE, HNX và UPCoM từ KBS nếu trường sàn được API công bố đầy đủ. Cần kiểm tra số lượng từng sàn hiển thị phía trên.
     - **Dữ liệu:** KBS công khai là nguồn chính, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu điều chỉnh.
     - Bộ lọc chỉ nhận diện điều kiện kỹ thuật, không phải khuyến nghị mua bán.
     """)
-st.caption("VNS Quant – Golden Cross • Bộ lọc kỹ thuật độc lập")
+st.caption("VNS Quant – MA Sideways • Bộ lọc kỹ thuật độc lập")
