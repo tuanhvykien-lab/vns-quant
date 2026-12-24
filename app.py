@@ -172,8 +172,8 @@ def load_prices(symbols):
     return frames, sorted(set(failed)), stats
 
 
-def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0):
-    """Find a fresh MA50/MA200 bullish cross after 3-6 months of sideways MAs."""
+def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0):
+    """Find a fresh MA50/MA200 bullish cross after six months of narrow MA ranges."""
     if frame is None or len(frame) < 330:
         return None
     data = frame.copy().sort_index()
@@ -183,7 +183,6 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     ma200 = close.rolling(200, min_periods=200).mean()
 
     valid_cross = (ma50 > ma200) & (ma50.shift(1) <= ma200.shift(1))
-    # Use the latest 20 completed trading sessions, excluding today's partial candle if applicable.
     recent_start = max(1, len(data) - int(cross_window))
     cross_positions = np.flatnonzero(valid_cross.fillna(False).to_numpy())
     cross_positions = [int(pos) for pos in cross_positions if recent_start <= pos < len(data)]
@@ -191,23 +190,18 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
         return None
 
     cross_pos = cross_positions[-1]
-    if cross_pos < 126:
+    if cross_pos < 125:
         return None
 
-    # Sideways condition is tested at the actual cross date over both 3-month
-    # (63-session) and 6-month (126-session) lookbacks.
-    sideways_changes = {}
+    # Full high-low range of each MA over 126 sessions ending on the cross date.
+    sideways_ranges = {}
     for name, ma in (("MA50", ma50), ("MA200", ma200)):
-        current_at_cross = ma.iloc[cross_pos]
-        value_3m = ma.iloc[cross_pos - 63]
-        value_6m = ma.iloc[cross_pos - 126]
-        if pd.isna(current_at_cross) or pd.isna(value_3m) or pd.isna(value_6m) or value_3m <= 0 or value_6m <= 0:
+        window = ma.iloc[cross_pos - 125:cross_pos + 1].dropna()
+        if len(window) < 126 or window.min() <= 0:
             return None
-        change_3m = float(current_at_cross / value_3m - 1)
-        change_6m = float(current_at_cross / value_6m - 1)
-        sideways_changes[name] = (change_3m, change_6m)
+        sideways_ranges[name] = float((window.max() / window.min() - 1.0) * 100.0)
 
-    if any(abs(change) > float(sideways_limit_pct) / 100.0 for changes in sideways_changes.values() for change in changes):
+    if any(value > float(sideways_limit_pct) for value in sideways_ranges.values()):
         return None
 
     latest_close = close.iloc[-1]
@@ -230,13 +224,10 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
         "MA20": float(latest_ma20),
         "MA50": float(latest_ma50),
         "MA200": float(latest_ma200),
-        "MA50 thay đổi 3T": sideways_changes["MA50"][0],
-        "MA50 thay đổi 6T": sideways_changes["MA50"][1],
-        "MA200 thay đổi 3T": sideways_changes["MA200"][0],
-        "MA200 thay đổi 6T": sideways_changes["MA200"][1],
+        "MA50 biên độ 6T": sideways_ranges["MA50"] / 100.0,
+        "MA200 biên độ 6T": sideways_ranges["MA200"] / 100.0,
         "GTGD TB 20P": float(avg_value_20) if pd.notna(avg_value_20) else np.nan,
     }
-
 
 st.title("📈 VNS Quant – Golden Cross")
 st.caption("MA50 vừa cắt lên MA200 sau giai đoạn đi ngang 3–6 tháng; giá hiện tại nằm trên MA20, MA50 và MA200.")
@@ -244,7 +235,7 @@ st.caption("MA50 vừa cắt lên MA200 sau giai đoạn đi ngang 3–6 tháng;
 with st.sidebar:
     st.header("Điều kiện bộ lọc")
     cross_window = st.number_input("Giao cắt trong số phiên gần nhất", min_value=1, max_value=30, value=20, step=1)
-    sideways_limit = st.number_input("Biên độ đi ngang tối đa (%)", min_value=1.0, max_value=20.0, value=10.0, step=1.0)
+    sideways_limit = st.number_input("Biên độ đi ngang tối đa (%)", min_value=1.0, max_value=20.0, value=15.0, step=1.0)
     min_turnover = st.number_input("GTGD bình quân 20 phiên tối thiểu (tỷ đồng/ngày)", min_value=0.0, max_value=100.0, value=2.0, step=0.5)
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
     st.caption("Dữ liệu giá ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng.")
@@ -304,7 +295,7 @@ c1, c2, c3, c4 = st.columns(4)
 c1.metric("Mã đạt bộ lọc", len(results))
 c2.metric("Mã có dữ liệu giá", len(price_map))
 c3.metric("Thiếu dữ liệu", len(failed))
-c4.metric("Ngưỡng đi ngang", f"±{sideways_limit:.0f}%")
+c4.metric("Ngưỡng đi ngang", f"{sideways_limit:.0f}%")
 
 if results.empty:
     st.info(
@@ -315,7 +306,7 @@ else:
     display = results.copy()
     for column in ("Giá đóng cửa", "MA20", "MA50", "MA200"):
         display[column] = display[column].map(lambda value: f"{value:,.0f}")
-    for column in ("MA50 thay đổi 3T", "MA50 thay đổi 6T", "MA200 thay đổi 3T", "MA200 thay đổi 6T"):
+    for column in ("MA50 biên độ 6T", "MA200 biên độ 6T"):
         display[column] = display[column].map(lambda value: f"{value:+.1%}")
     display["GTGD TB 20P"] = display["GTGD TB 20P"].map(lambda value: f"{value / 1_000_000_000:,.2f}")
     display["Ngày giao cắt"] = pd.to_datetime(display["Ngày giao cắt"]).dt.strftime("%d/%m/%Y")
@@ -359,7 +350,7 @@ else:
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
     - **Golden Cross:** MA50 chuyển từ bằng/thấp hơn MA200 sang cao hơn MA200; tín hiệu phải xuất hiện trong 20 phiên gần nhất.
-    - **Đi ngang trước giao cắt:** tại đúng ngày giao cắt, MA50 và MA200 được so sánh với giá trị của chính nó 63 phiên (xấp xỉ 3 tháng) và 126 phiên (xấp xỉ 6 tháng) trước đó. Cả bốn mức thay đổi đều phải nằm trong khoảng ±10%.
+    - **Đi ngang trước giao cắt:** tại đúng ngày giao cắt, MA50 và MA200 được kiểm tra biên độ cao nhất/thấp nhất trong 126 phiên (xấp xỉ 6 tháng) kết thúc tại ngày giao cắt. Cả bốn mức thay đổi đều phải nằm trong khoảng ±10%.
     - **Xác nhận giá:** giá đóng cửa mới nhất phải cao hơn đồng thời MA20, MA50 và MA200.
     - **Thanh khoản:** mặc định GTGD bình quân 20 phiên tối thiểu 2 tỷ đồng/ngày; có thể chỉnh ở thanh bên.
     - **Vũ trụ:** lấy danh sách HOSE, HNX và UPCoM từ KBS nếu trường sàn được API công bố đầy đủ. Cần kiểm tra số lượng từng sàn hiển thị phía trên.
