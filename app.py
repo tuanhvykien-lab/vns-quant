@@ -329,10 +329,10 @@ else:
     )
 
 st.divider()
-st.subheader("Kiểm tra biểu đồ từng cổ phiếu")
-if price_map:
-    symbols_with_data = sorted(price_map)
-    selected = st.selectbox("Chọn mã", symbols_with_data)
+st.subheader("Biểu đồ các mã đạt bộ lọc")
+if not results.empty:
+    symbols_passed = results["Mã"].tolist()
+    selected = st.selectbox("Chọn mã đã đạt điều kiện", symbols_passed)
     frame = price_map[selected].tail(260).copy()
     frame["MA20"] = frame["Close"].rolling(20).mean()
     frame["MA50"] = frame["Close"].rolling(50).mean()
@@ -353,6 +353,8 @@ if price_map:
         st.plotly_chart(figure, use_container_width=True)
     except Exception as exc:
         st.warning(f"Không thể vẽ biểu đồ: {exc}")
+else:
+    st.info("Chưa có mã nào đạt bộ lọc để hiển thị biểu đồ.")
 
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
