@@ -34,7 +34,7 @@ def load_market_universe():
             exchange = str(row.get("exchange", row.get("organ_name", ""))).strip().upper()
             if len(symbol) != 3 or not symbol.isalpha():
                 continue
-            if "HOSE" in exchange:
+            if "HOSE" in exchange or "HSX" in exchange:
                 by_exchange["HOSE"].add(symbol)
             elif "HNX" in exchange:
                 by_exchange["HNX"].add(symbol)
@@ -223,7 +223,6 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     avg_value_20 = (close * pd.to_numeric(data["Volume"], errors="coerce")).tail(20).mean()
     return {
         "Mã": symbol,
-        "Sàn": "",
         "Ngày giao cắt": cross_date,
         "Số phiên từ giao cắt": int(days_since_cross),
         "Ngày dữ liệu": latest_date,
@@ -261,10 +260,6 @@ if not UNIVERSE:
 with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE, HNX và UPCoM…", expanded=False) as status:
     price_map, failed, price_stats = load_prices(tuple(UNIVERSE))
     status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
-
-exchange_by_symbol = {}
-for board, count in universe_counts.items():
-    pass
 
 records = []
 progress = st.progress(0, text="Đang kiểm tra Golden Cross…")
