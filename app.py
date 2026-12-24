@@ -7,7 +7,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_autorefresh import st_autorefresh
 
-st.set_page_config(page_title="VNS Quant – MA Sideways", page_icon="📈", layout="wide")
+st.set_page_config(page_title="VNS Quant – MA Breakout", page_icon="📈", layout="wide")
 
 KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
 KBS_HEADERS = {
@@ -110,7 +110,7 @@ def load_prices(symbols):
             frame = frame[frame["Volume"].fillna(0) > 0]
             if not frame.empty and frame["Close"].median() < 1000:
                 frame[["Open", "Close", "High", "Low"]] *= 1000
-            return frame if len(frame) >= 330 else None
+            return frame if len(frame) >= 260 else None
         except Exception:
             return None
 
@@ -159,7 +159,7 @@ def load_prices(symbols):
                         frame[column] = pd.to_numeric(frame[column], errors="coerce")
                     frame = frame.dropna(subset=["Close"])
                     frame = frame[frame["Volume"].fillna(0) > 0]
-                    if len(frame) >= 330:
+                    if len(frame) >= 260:
                         frames[symbol] = frame
                         stats["yahoo"] += 1
                     else:
@@ -172,9 +172,9 @@ def load_prices(symbols):
     return frames, sorted(set(failed)), stats
 
 
-def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0):
-    """Screen stocks where MA20, MA50 and MA200 each have a narrow six-month range."""
-    if frame is None or len(frame) < 330:
+def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0):
+    """Find stocks with sideways MA50/MA200 over 3 months and a fresh price breakout above MA20."""
+    if frame is None or len(frame) < 260:
         return None
     data = frame.copy().sort_index()
     close = pd.to_numeric(data["Close"], errors="coerce")
@@ -182,43 +182,43 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=15.0
     ma50 = close.rolling(50, min_periods=50).mean()
     ma200 = close.rolling(200, min_periods=200).mean()
 
-    # Full high-low range for each moving average over the latest 126 sessions.
+    # MA50 and MA200 must each stay within a 10% high-low range over 63 sessions.
     sideways_ranges = {}
-    for name, ma in (("MA20", ma20), ("MA50", ma50), ("MA200", ma200)):
-        window = ma.tail(126).dropna()
-        if len(window) < 126 or window.min() <= 0:
+    for name, ma in (("MA50", ma50), ("MA200", ma200)):
+        window = ma.tail(63).dropna()
+        if len(window) < 63 or window.min() <= 0:
             return None
         sideways_ranges[name] = float((window.max() / window.min() - 1.0) * 100.0)
 
     if any(value >= float(sideways_limit_pct) for value in sideways_ranges.values()):
         return None
 
-    latest_close = close.iloc[-1]
-    latest_ma20, latest_ma50, latest_ma200 = ma20.iloc[-1], ma50.iloc[-1], ma200.iloc[-1]
-    if any(pd.isna(value) for value in (latest_close, latest_ma20, latest_ma50, latest_ma200)):
+    # Latest completed daily close must cross from at/below MA20 to above MA20.
+    if len(data) < 2 or any(pd.isna(x) for x in (close.iloc[-1], ma20.iloc[-1], close.iloc[-2], ma20.iloc[-2])):
+        return None
+    if not (close.iloc[-1] > ma20.iloc[-1] and close.iloc[-2] <= ma20.iloc[-2]):
         return None
 
     latest_date = data.index[-1]
     avg_value_20 = (close * pd.to_numeric(data["Volume"], errors="coerce")).tail(20).mean()
     return {
         "Mã": symbol,
-        "Ngày dữ liệu": latest_date,
-        "Giá đóng cửa": float(latest_close),
-        "MA20": float(latest_ma20),
-        "MA50": float(latest_ma50),
-        "MA200": float(latest_ma200),
-        "MA20 biên độ 6T": sideways_ranges["MA20"] / 100.0,
-        "MA50 biên độ 6T": sideways_ranges["MA50"] / 100.0,
-        "MA200 biên độ 6T": sideways_ranges["MA200"] / 100.0,
+        "Ngày bứt phá MA20": latest_date,
+        "Giá đóng cửa": float(close.iloc[-1]),
+        "MA20": float(ma20.iloc[-1]),
+        "MA50": float(ma50.iloc[-1]),
+        "MA200": float(ma200.iloc[-1]),
+        "MA50 biên độ 3T": sideways_ranges["MA50"] / 100.0,
+        "MA200 biên độ 3T": sideways_ranges["MA200"] / 100.0,
         "GTGD TB 20P": float(avg_value_20) if pd.notna(avg_value_20) else np.nan,
     }
 
-st.title("📈 VNS Quant – MA Sideways")
-st.caption("Chỉ lọc cổ phiếu có MA20, MA50 và MA200 cùng đi ngang/tích lũy với biên độ dưới ngưỡng trong 6 tháng gần nhất.")
+st.title("📈 VNS Quant – MA Breakout")
+st.caption("MA50 và MA200 đi ngang trong 3 tháng với biên độ dưới 10%; giá vừa đóng cửa bứt phá từ dưới lên trên MA20.")
 
 with st.sidebar:
     st.header("Điều kiện bộ lọc")
-    sideways_limit = st.number_input("Biên độ đi ngang tối đa (%)", min_value=1.0, max_value=20.0, value=15.0, step=1.0)
+    sideways_limit = st.number_input("Biên độ đi ngang tối đa (%)", min_value=1.0, max_value=20.0, value=10.0, step=1.0)
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
     st.caption("Dữ liệu giá ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng.")
 
@@ -253,7 +253,7 @@ status_text.empty()
 
 results = pd.DataFrame(records)
 if not results.empty:
-    results = results.sort_values("MA20 biên độ 6T", ascending=True).reset_index(drop=True)
+    results = results.sort_values("MA50 biên độ 3T", ascending=True).reset_index(drop=True)
 
 latest_dates = [frame.index.max() for frame in price_map.values() if frame is not None and not frame.empty]
 latest_date = max(latest_dates) if latest_dates else pd.NaT
@@ -280,7 +280,7 @@ else:
     display = results.copy()
     for column in ("Giá đóng cửa", "MA20", "MA50", "MA200"):
         display[column] = display[column].map(lambda value: f"{value:,.0f}")
-    for column in ("MA20 biên độ 6T", "MA50 biên độ 6T", "MA200 biên độ 6T"):
+    for column in ("MA50 biên độ 3T", "MA200 biên độ 3T"):
         display[column] = display[column].map(lambda value: f"{value:+.1%}")
     display["GTGD TB 20P"] = display["GTGD TB 20P"].map(lambda value: f"{value / 1_000_000_000:,.2f}")
     display["Ngày dữ liệu"] = pd.to_datetime(display["Ngày dữ liệu"]).dt.strftime("%d/%m/%Y")
@@ -322,10 +322,10 @@ else:
 
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
-    - **Điều kiện lọc:** MA20, MA50 và MA200 đều có biên độ toàn phần nhỏ hơn ngưỡng đang chọn trong 126 phiên gần nhất (xấp xỉ 6 tháng).
-    - **Cách tính:** (giá trị MA cao nhất / giá trị MA thấp nhất − 1) × 100%. Cả ba đường MA phải nhỏ hơn 15% theo mặc định.
-    - Không yêu cầu MA50 cắt MA200, không yêu cầu giá nằm trên các đường MA và không áp dụng ngưỡng thanh khoản tối thiểu.
+    - **Tích lũy:** MA50 và MA200 đều có biên độ toàn phần nhỏ hơn 10% (hoặc ngưỡng chỉnh ở thanh bên) trong 63 phiên gần nhất, xấp xỉ 3 tháng.
+    - **Bứt phá MA20:** giá đóng cửa phiên mới nhất cao hơn MA20, trong khi phiên trước giá đóng cửa bằng hoặc thấp hơn MA20.
+    - Không yêu cầu MA50 cắt MA200; không bắt buộc giá nằm trên MA50 hoặc MA200.
     - **Dữ liệu:** KBS công khai là nguồn chính, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu điều chỉnh.
-    - Bộ lọc chỉ nhận diện trạng thái tích lũy kỹ thuật, không phải khuyến nghị mua bán.
+    - Đây là bộ lọc kỹ thuật, không phải khuyến nghị mua bán.
     """)
-st.caption("VNS Quant – MA Consolidation • Bộ lọc kỹ thuật độc lập")
+st.caption("VNS Quant – MA Breakout • Bộ lọc kỹ thuật độc lập")
