@@ -193,17 +193,33 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     if any(value >= float(sideways_limit_pct) for value in sideways_ranges.values()):
         return None
 
-    # Latest completed daily close must cross from at/below MA20 to above MA20.
-    if len(data) < 2 or any(pd.isna(x) for x in (close.iloc[-1], ma20.iloc[-1], close.iloc[-2], ma20.iloc[-2])):
+    # Giá hiện tại vẫn phải nằm trên MA20; lần cắt lên phải xảy ra trong 7 phiên gần nhất.
+    if len(data) < 8 or pd.isna(close.iloc[-1]) or pd.isna(ma20.iloc[-1]):
         return None
-    if not (close.iloc[-1] > ma20.iloc[-1] and close.iloc[-2] <= ma20.iloc[-2]):
+    if not (close.iloc[-1] > ma20.iloc[-1]):
         return None
 
+    breakout_pos = None
+    for pos in range(len(data) - 1, max(0, len(data) - 8), -1):
+        if pos < 1:
+            continue
+        values = (close.iloc[pos], ma20.iloc[pos], close.iloc[pos - 1], ma20.iloc[pos - 1])
+        if any(pd.isna(value) for value in values):
+            continue
+        if close.iloc[pos] > ma20.iloc[pos] and close.iloc[pos - 1] <= ma20.iloc[pos - 1]:
+            breakout_pos = pos
+            break
+    if breakout_pos is None:
+        return None
+
+    breakout_date = data.index[breakout_pos]
+    sessions_since_breakout = len(data) - 1 - breakout_pos
     latest_date = data.index[-1]
     avg_value_20 = (close * pd.to_numeric(data["Volume"], errors="coerce")).tail(20).mean()
     return {
         "Mã": symbol,
-        "Ngày bứt phá MA20": latest_date,
+        "Ngày bứt phá MA20": breakout_date,
+        "Số phiên từ bứt phá": sessions_since_breakout,
         "Giá đóng cửa": float(close.iloc[-1]),
         "MA20": float(ma20.iloc[-1]),
         "MA50": float(ma50.iloc[-1]),
@@ -214,7 +230,7 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     }
 
 st.title("📈 VNS Quant – MA Breakout")
-st.caption("MA50 và MA200 đi ngang trong 3 tháng với biên độ dưới 10%; giá vừa đóng cửa bứt phá từ dưới lên trên MA20.")
+st.caption("MA50 và MA200 đi ngang trong 3 tháng với biên độ dưới 10%; giá hiện tại nằm trên MA20 và đã cắt lên MA20 trong 7 phiên gần nhất.")
 
 with st.sidebar:
     st.header("Điều kiện bộ lọc")
@@ -235,7 +251,7 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE, HNX và
     status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
 records = []
-progress = st.progress(0, text="Đang kiểm tra Golden Cross…")
+progress = st.progress(0, text="Đang kiểm tra MA Breakout…")
 status_text = st.empty()
 items = list(price_map.items())
 with ThreadPoolExecutor(max_workers=8) as pool:
@@ -283,7 +299,7 @@ else:
     for column in ("MA50 biên độ 3T", "MA200 biên độ 3T"):
         display[column] = display[column].map(lambda value: f"{value:+.1%}")
     display["GTGD TB 20P"] = display["GTGD TB 20P"].map(lambda value: f"{value / 1_000_000_000:,.2f}")
-    display["Ngày dữ liệu"] = pd.to_datetime(display["Ngày dữ liệu"]).dt.strftime("%d/%m/%Y")
+    display["Ngày bứt phá MA20"] = pd.to_datetime(display["Ngày bứt phá MA20"]).dt.strftime("%d/%m/%Y")
     st.dataframe(display, use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách cổ phiếu tích lũy CSV",
@@ -323,7 +339,7 @@ else:
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
     - **Tích lũy:** MA50 và MA200 đều có biên độ toàn phần nhỏ hơn 10% (hoặc ngưỡng chỉnh ở thanh bên) trong 63 phiên gần nhất, xấp xỉ 3 tháng.
-    - **Bứt phá MA20:** giá đóng cửa phiên mới nhất cao hơn MA20, trong khi phiên trước giá đóng cửa bằng hoặc thấp hơn MA20.
+    - **Bứt phá MA20:** giá hiện tại vẫn nằm trên MA20; phiên cắt lên gần nhất xảy ra trong tối đa 7 phiên giao dịch gần nhất. Bảng hiển thị số phiên kể từ lúc cắt lên.
     - Không yêu cầu MA50 cắt MA200; không bắt buộc giá nằm trên MA50 hoặc MA200.
     - **Dữ liệu:** KBS công khai là nguồn chính, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu điều chỉnh.
     - Đây là bộ lọc kỹ thuật, không phải khuyến nghị mua bán.
