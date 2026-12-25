@@ -234,9 +234,9 @@ def analyze_long_base_breakout(symbol, frame):
             "volume_dryup": (1.0 - last_vol / first_vol) * 100.0,
         }
 
-    # Search most recent 7 completed daily bars for a breakout.
+    # Search most recent 5 completed daily bars for a breakout.
     breakout_matches = []
-    for idx in range(max(126, n - 7), n):
+    for idx in range(max(126, n - 5), n):
         for length in (63,):
             start, end = idx - length, idx
             if start < 0:
@@ -295,7 +295,7 @@ def analyze_long_base_breakout(symbol, frame):
             }
     return None
 st.title("🚀 VNS Quant – Long Base Breakout")
-st.caption("Bộ lọc duy nhất: nền tích lũy khoảng 3 tháng (63 phiên), MA50 đi ngang hơi hướng lên, khối lượng cạn dần; breakout trong 7 phiên gần nhất với khối lượng lớn.")
+st.caption("Bộ lọc duy nhất: nền tích lũy khoảng 3 tháng (63 phiên), MA50 đi ngang hơi hướng lên, khối lượng cạn dần; breakout trong 5 phiên gần nhất với khối lượng lớn.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -403,7 +403,7 @@ with st.expander("Phương pháp Long Base Breakout"):
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
     - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD trung bình 20 phiên trước breakout tối thiểu 2 tỷ đồng.
     - Giá đóng cửa nằm trong 30% phía trên biên độ nến breakout.
-    - Tìm breakout trong 7 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 3%.
+    - Tìm breakout trong 5 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 3%.
     - Đây là bộ lọc kỹ thuật, cần kiểm tra biểu đồ từng mã trước khi ra quyết định.
     """)
 
