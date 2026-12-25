@@ -159,6 +159,10 @@ def load_prices(symbols):
                         frame[column] = pd.to_numeric(frame[column], errors="coerce")
                     frame = frame.dropna(subset=["Close"])
                     frame = frame[frame["Volume"].fillna(0) > 0]
+                    # Yahoo VN prices may be quoted in thousand VND; normalize to VND,
+                    # matching the KBS path before calculating traded value.
+                    if not frame.empty and frame["Close"].median() < 1000:
+                        frame[["Open", "High", "Low", "Close"]] *= 1000
                     if len(frame) >= 260:
                         frames[symbol] = frame
                         stats["yahoo"] += 1
