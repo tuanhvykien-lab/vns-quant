@@ -172,9 +172,9 @@ def load_prices(symbols):
     return frames, sorted(set(failed)), stats
 
 
-def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0):
-    """Find stocks with sideways MA50/MA200 over 3 months and a fresh price breakout above MA20."""
-    if frame is None or len(frame) < 260:
+def analyze_golden_cross(symbol, frame):
+    """Chỉ lọc: MA50 nằm trên MA200 và MA50 đang hướng lên."""
+    if frame is None or len(frame) < 220:
         return None
     data = frame.copy().sort_index()
     close = pd.to_numeric(data["Close"], errors="coerce")
@@ -182,96 +182,34 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     ma50 = close.rolling(50, min_periods=50).mean()
     ma200 = close.rolling(200, min_periods=200).mean()
 
-    # MA50 and MA200 must each stay within a 10% high-low range over 63 sessions.
-    sideways_ranges = {}
-    for name, ma in (("MA50", ma50), ("MA200", ma200)):
-        window = ma.tail(63).dropna()
-        if len(window) < 63 or window.min() <= 0:
-            return None
-        sideways_ranges[name] = float((window.max() / window.min() - 1.0) * 100.0)
-
-    if any(value >= float(sideways_limit_pct) for value in sideways_ranges.values()):
+    if pd.isna(ma50.iloc[-1]) or pd.isna(ma200.iloc[-1]):
+        return None
+    if ma50.iloc[-1] <= ma200.iloc[-1]:
         return None
 
-    # Độ dốc trong 63 phiên: MA50 được đi ngang hoặc tăng nhẹ (0% đến +5%);
-    # MA200 phải đi ngang (thay đổi ròng trong khoảng -3% đến +3%).
-    ma50_start, ma50_end = float(ma50.iloc[-63]), float(ma50.iloc[-1])
-    ma200_start, ma200_end = float(ma200.iloc[-63]), float(ma200.iloc[-1])
-    if ma50_start <= 0 or ma200_start <= 0:
-        return None
-    ma50_change_3m = (ma50_end / ma50_start - 1.0) * 100.0
-    ma200_change_3m = (ma200_end / ma200_start - 1.0) * 100.0
-    if not (0.0 <= ma50_change_3m <= 5.0):
-        return None
-    if not (-3.0 <= ma200_change_3m <= 3.0):
+    # MA50 hướng lên: giá trị MA50 hiện tại cao hơn 20 phiên trước.
+    if pd.isna(ma50.iloc[-21]) or ma50.iloc[-1] <= ma50.iloc[-21]:
         return None
 
-    # Giá tích lũy: biên độ High cao nhất / Low thấp nhất trong 63 phiên không quá 10%.
-    high = pd.to_numeric(data["High"], errors="coerce").tail(63).dropna()
-    low = pd.to_numeric(data["Low"], errors="coerce").tail(63).dropna()
-    if len(high) < 63 or len(low) < 63 or low.min() <= 0:
-        return None
-    price_range_3m = float((high.max() / low.min() - 1.0) * 100.0)
-    if price_range_3m > 10.0:
-        return None
-
-    # Xu hướng hiện tại: MA50 phải nằm trên MA200.
-    if pd.isna(ma50.iloc[-1]) or pd.isna(ma200.iloc[-1]) or ma50.iloc[-1] <= ma200.iloc[-1]:
-        return None
-
-    # Giá hiện tại vẫn phải nằm trên MA20; lần cắt lên phải xảy ra trong 7 phiên gần nhất.
-    if len(data) < 8 or pd.isna(close.iloc[-1]) or pd.isna(ma20.iloc[-1]):
-        return None
-    if not (close.iloc[-1] > ma20.iloc[-1]):
-        return None
-
-    breakout_pos = None
-    for pos in range(len(data) - 1, max(0, len(data) - 8), -1):
-        if pos < 1:
-            continue
-        values = (close.iloc[pos], ma20.iloc[pos], close.iloc[pos - 1], ma20.iloc[pos - 1])
-        if any(pd.isna(value) for value in values):
-            continue
-        if close.iloc[pos] > ma20.iloc[pos] and close.iloc[pos - 1] <= ma20.iloc[pos - 1]:
-            breakout_pos = pos
-            break
-    if breakout_pos is None:
-        return None
-
-    breakout_date = data.index[breakout_pos]
-    sessions_since_breakout = len(data) - 1 - breakout_pos
-    latest_date = data.index[-1]
-    # Thanh khoản: giá trị giao dịch bình quân 20 phiên gần nhất phải đạt ít nhất 2 tỷ đồng/phiên.
-    avg_value_20 = (close * pd.to_numeric(data["Volume"], errors="coerce")).tail(20).mean()
-    if pd.isna(avg_value_20) or avg_value_20 < 2_000_000_000:
-        return None
     return {
         "Mã": symbol,
-        "Ngày bứt phá MA20": breakout_date,
-        "Số phiên từ bứt phá": sessions_since_breakout,
         "Giá đóng cửa": float(close.iloc[-1]),
-        "MA20": float(ma20.iloc[-1]),
+        "MA20": float(ma20.iloc[-1]) if pd.notna(ma20.iloc[-1]) else np.nan,
         "MA50": float(ma50.iloc[-1]),
         "MA200": float(ma200.iloc[-1]),
-        "MA50 biên độ 3T": sideways_ranges["MA50"] / 100.0,
-        "MA200 biên độ 3T": sideways_ranges["MA200"] / 100.0,
-        "MA50 thay đổi 3T": ma50_change_3m / 100.0,
-        "MA200 thay đổi 3T": ma200_change_3m / 100.0,
-        "Biên độ giá 3T": price_range_3m / 100.0,
-        "GTGD TB 20P": float(avg_value_20) if pd.notna(avg_value_20) else np.nan,
+        "MA50 tăng trong 20 phiên (%)": float((ma50.iloc[-1] / ma50.iloc[-21] - 1.0) * 100.0),
     }
 
-st.title("📈 VNS Quant – MA Breakout")
-st.caption("GTGD bình quân 20 phiên ≥ 2 tỷ đồng/phiên; MA50 đi ngang hoặc tăng nhẹ (0–5%) trong 3 tháng; MA200 đi ngang (±3%); biên độ từng MA dưới 10%; giá biến động không quá 10% trong 3 tháng; MA50 nằm trên MA200; giá cắt lên MA20 trong 7 phiên gần nhất và hiện vẫn nằm trên MA20.")
+st.title("📈 VNS Quant – Bộ lọc MA")
+st.caption("Chỉ áp dụng 2 điều kiện: MA50 nằm trên MA200 và MA50 đang hướng lên (MA50 hiện tại cao hơn MA50 của 20 phiên trước).")
 
 with st.sidebar:
-    st.header("Điều kiện bộ lọc")
-    sideways_limit = st.number_input("Biên độ đi ngang tối đa (%)", min_value=1.0, max_value=20.0, value=10.0, step=1.0)
+    st.header("Cài đặt")
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
     st.caption("Dữ liệu giá ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng.")
 
 if auto_refresh:
-    st_autorefresh(interval=30 * 60 * 1000, key="golden_cross_refresh")
+    st_autorefresh(interval=30 * 60 * 1000, key="ma_filter_refresh")
 
 UNIVERSE, universe_counts, universe_source = load_market_universe()
 if not UNIVERSE:
@@ -283,11 +221,11 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE, HNX và
     status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
 records = []
-progress = st.progress(0, text="Đang kiểm tra MA Breakout…")
+progress = st.progress(0, text="Đang kiểm tra 2 điều kiện MA…")
 status_text = st.empty()
 items = list(price_map.items())
 with ThreadPoolExecutor(max_workers=8) as pool:
-    futures = {pool.submit(analyze_golden_cross, symbol, frame, 20, sideways_limit): symbol for symbol, frame in items}
+    futures = {pool.submit(analyze_golden_cross, symbol, frame): symbol for symbol, frame in items}
     for done, future in enumerate(as_completed(futures), start=1):
         try:
             record = future.result()
@@ -295,13 +233,13 @@ with ThreadPoolExecutor(max_workers=8) as pool:
                 records.append(record)
         except Exception as exc:
             status_text.warning(f"Lỗi phân tích {futures[future]}: {exc}")
-        progress.progress(done / max(len(items), 1), text=f"Đang kiểm tra Golden Cross… {done}/{len(items)} mã")
+        progress.progress(done / max(len(items), 1), text=f"Đang kiểm tra… {done}/{len(items)} mã")
 progress.empty()
 status_text.empty()
 
 results = pd.DataFrame(records)
 if not results.empty:
-    results = results.sort_values("MA50 biên độ 3T", ascending=True).reset_index(drop=True)
+    results = results.sort_values("MA50 tăng trong 20 phiên (%)", ascending=False).reset_index(drop=True)
 
 latest_dates = [frame.index.max() for frame in price_map.values() if frame is not None and not frame.empty]
 latest_date = max(latest_dates) if latest_dates else pd.NaT
@@ -313,30 +251,23 @@ st.caption(
     f"{latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
 )
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Mã đạt bộ lọc", len(results))
+c1, c2, c3 = st.columns(3)
+c1.metric("Mã đạt 2 điều kiện", len(results))
 c2.metric("Mã có dữ liệu giá", len(price_map))
 c3.metric("Thiếu dữ liệu", len(failed))
-c4.metric("Ngưỡng biên độ MA", f"< {sideways_limit:.0f}%")
 
 if results.empty:
-    st.info(
-        "Chưa có mã đạt đủ điều kiện biên độ đi ngang của cả ba đường MA. "
-        "Không tự nới điều kiện để tạo kết quả."
-    )
+    st.info("Chưa có mã nào đồng thời có MA50 trên MA200 và MA50 hướng lên.")
 else:
     display = results.copy()
     for column in ("Giá đóng cửa", "MA20", "MA50", "MA200"):
-        display[column] = display[column].map(lambda value: f"{value:,.0f}")
-    for column in ("MA50 biên độ 3T", "MA200 biên độ 3T", "MA50 thay đổi 3T", "MA200 thay đổi 3T", "Biên độ giá 3T"):
-        display[column] = display[column].map(lambda value: f"{value:+.1%}")
-    display["GTGD TB 20P"] = display["GTGD TB 20P"].map(lambda value: f"{value / 1_000_000_000:,.2f}")
-    display["Ngày bứt phá MA20"] = pd.to_datetime(display["Ngày bứt phá MA20"]).dt.strftime("%d/%m/%Y")
+        display[column] = display[column].map(lambda value: f"{value:,.0f}" if pd.notna(value) else "—")
+    display["MA50 tăng trong 20 phiên (%)"] = display["MA50 tăng trong 20 phiên (%)"].map(lambda value: f"{value:+.2f}%")
     st.dataframe(display, use_container_width=True, hide_index=True)
     st.download_button(
-        "Tải danh sách cổ phiếu tích lũy CSV",
+        "Tải danh sách cổ phiếu CSV",
         results.to_csv(index=False).encode("utf-8-sig"),
-        "vns_quant_ma_consolidation.csv",
+        "vns_quant_ma50_above_ma200.csv",
         "text/csv"
     )
 
@@ -370,12 +301,12 @@ else:
 
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
-    - **MA50:** biên độ toàn phần dưới ngưỡng ở thanh bên và mức MA50 cuối kỳ so với đầu kỳ trong 63 phiên nằm trong khoảng 0% đến +5% (đi ngang hoặc hơi hướng lên).
-    - **MA200:** biên độ toàn phần dưới ngưỡng ở thanh bên và mức MA200 cuối kỳ so với đầu kỳ trong 63 phiên nằm trong khoảng -3% đến +3% (đi ngang).
-    - **Thanh khoản:** giá trị giao dịch bình quân 20 phiên gần nhất (Close × Volume) phải đạt tối thiểu 2 tỷ đồng/phiên; mã không đạt bị loại.
-    - **Biên độ giá:** High cao nhất / Low thấp nhất trong 63 phiên gần nhất (xấp xỉ 3 tháng) không quá 10%.\n    - **Xu hướng:** MA50 hiện tại phải nằm trên MA200.\n    - **Bứt phá MA20:** giá hiện tại vẫn nằm trên MA20; phiên cắt lên gần nhất xảy ra trong tối đa 7 phiên giao dịch gần nhất. Bảng hiển thị số phiên kể từ lúc cắt lên.
-    - Không yêu cầu MA50 cắt MA200; không bắt buộc giá nằm trên MA50 hoặc MA200.
-    - **Dữ liệu:** KBS công khai là nguồn chính, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu điều chỉnh.
+    - **Điều kiện 1:** MA50 hiện tại lớn hơn MA200 hiện tại.
+    - **Điều kiện 2:** MA50 hiện tại lớn hơn MA50 của 20 phiên giao dịch trước.
+    - Không áp dụng điều kiện về biên độ tích lũy, độ dốc MA200, giá nằm trên MA20, breakout hay thanh khoản.
+    - Dữ liệu giá ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu.
     - Đây là bộ lọc kỹ thuật, không phải khuyến nghị mua bán.
     """)
+st.caption("VNS Quant – Bộ lọc MA • Chỉ gồm 2 điều kiện")
+
 st.caption("VNS Quant – MA Breakout • Bộ lọc kỹ thuật độc lập")
