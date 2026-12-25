@@ -200,6 +200,127 @@ def analyze_golden_cross(symbol, frame):
         "MA50 tăng trong 20 phiên (%)": float((ma50.iloc[-1] / ma50.iloc[-21] - 1.0) * 100.0),
     }
 
+
+def analyze_long_base_breakout(symbol, frame):
+    """Find 3-6 month accumulation bases and recent high-volume breakouts."""
+    if frame is None or len(frame) < 150:
+        return None
+    data = frame.copy().sort_index()
+    required = ["High", "Low", "Close", "Volume"]
+    if any(col not in data.columns for col in required):
+        return None
+    for col in required:
+        data[col] = pd.to_numeric(data[col], errors="coerce")
+    data = data.dropna(subset=required)
+    if len(data) < 150:
+        return None
+
+    high, low, close, volume = (data[c] for c in required)
+    ma50 = close.rolling(50).mean()
+    ma200 = close.rolling(200).mean()
+    turnover = close * volume
+    n = len(data)
+
+    def base_quality(start, end):
+        # The end index is exclusive; breakout day is never part of the base.
+        if end - start not in (63, 126):
+            return None
+        bh = float(high.iloc[start:end].max())
+        bl = float(low.iloc[start:end].min())
+        if bl <= 0:
+            return None
+        base_range = (bh / bl - 1.0) * 100.0
+        if base_range > 15.0:
+            return None
+
+        m50 = ma50.iloc[start:end].dropna()
+        m200 = ma200.iloc[start:end].dropna()
+        if len(m50) < 40 or len(m200) < 10:
+            return None
+        m50_range = (float(m50.max()) / float(m50.min()) - 1.0) * 100.0
+        m200_range = (float(m200.max()) / float(m200.min()) - 1.0) * 100.0
+        if m50_range > 15.0 or m200_range > 15.0:
+            return None
+
+        # Prefer a flat-to-rising MA50 rather than a clearly declining trend.
+        slope_start = max(start, end - 21)
+        slope_ma50 = ma50.iloc[slope_start:end].dropna()
+        if len(slope_ma50) < 2 or slope_ma50.iloc[-1] < slope_ma50.iloc[0] * 0.97:
+            return None
+        if ma50.iloc[end - 1] <= ma200.iloc[end - 1]:
+            return None
+
+        # Volume should dry up toward the end of the base.
+        first_vol = float(volume.iloc[start:min(start + 20, end)].mean())
+        last_vol = float(volume.iloc[max(start, end - 20):end].mean())
+        if first_vol <= 0 or last_vol > first_vol:
+            return None
+        return {
+            "base_high": bh, "base_low": bl, "base_range": base_range,
+            "ma50_range": m50_range, "ma200_range": m200_range,
+            "volume_dryup": (1.0 - last_vol / first_vol) * 100.0,
+        }
+
+    # Search most recent 7 completed daily bars for a breakout.
+    breakout_matches = []
+    for idx in range(max(126, n - 7), n):
+        for length in (126, 63):
+            start, end = idx - length, idx
+            if start < 0:
+                continue
+            quality = base_quality(start, end)
+            if quality is None:
+                continue
+            resistance = quality["base_high"]
+            close_now = float(close.iloc[idx])
+            close_prev = float(close.iloc[idx - 1])
+            vol_avg = float(volume.iloc[max(0, idx - 20):idx].mean())
+            vol_now = float(volume.iloc[idx])
+            vol_ratio = vol_now / vol_avg if vol_avg > 0 else 0.0
+            value_now = float(turnover.iloc[idx])
+            candle_range = float(high.iloc[idx] - low.iloc[idx])
+            close_position = ((close_now - float(low.iloc[idx])) / candle_range) if candle_range > 0 else 0.0
+            if (close_now > resistance * 1.01 and close_prev <= resistance * 1.01
+                    and close_now > float(ma50.iloc[idx]) and vol_ratio >= 1.5
+                    and value_now >= 2_000_000_000 and close_position >= 0.70
+                    and float(close.iloc[-1]) > resistance):
+                breakout_matches.append({
+                    **quality, "Mã": symbol, "Trạng thái": "Mới breakout",
+                    "Ngày breakout": data.index[idx].strftime("%d/%m/%Y"),
+                    "Số phiên từ breakout": n - 1 - idx,
+                    "Số phiên nền": length, "Kháng cự nền": resistance,
+                    "Giá hiện tại": float(close.iloc[-1]),
+                    "Biên độ nền (%)": quality["base_range"],
+                    "KL breakout / TB20": vol_ratio,
+                    "GTGD phiên breakout (tỷ)": value_now / 1e9,
+                })
+        if breakout_matches:
+            break
+
+    if breakout_matches:
+        # Prefer the longest qualifying base when both lengths qualify.
+        return max(breakout_matches, key=lambda row: row["Số phiên nền"])
+
+    # Also surface tight bases approaching resistance but not yet broken.
+    for length in (126, 63):
+        start, end = n - length, n
+        quality = base_quality(start, end)
+        if quality is None:
+            continue
+        resistance = quality["base_high"]
+        current = float(close.iloc[-1])
+        distance = (resistance / current - 1.0) * 100.0 if current > 0 else 999.0
+        if 0 <= distance <= 3.0:
+            return {
+                **quality, "Mã": symbol, "Trạng thái": "Nền tốt, chờ breakout",
+                "Ngày breakout": "—", "Số phiên từ breakout": np.nan,
+                "Số phiên nền": length, "Kháng cự nền": resistance,
+                "Giá hiện tại": current, "Biên độ nền (%)": quality["base_range"],
+                "KL breakout / TB20": np.nan,
+                "GTGD phiên breakout (tỷ)": np.nan,
+            }
+    return None
+
 st.title("📈 VNS Quant – Bộ lọc MA")
 st.caption("Chỉ áp dụng 2 điều kiện: MA50 nằm trên MA200 và MA50 đang hướng lên (MA50 hiện tại cao hơn MA50 của 20 phiên trước).")
 
@@ -310,3 +431,88 @@ with st.expander("Phương pháp và lưu ý"):
 st.caption("VNS Quant – Bộ lọc MA • Chỉ gồm 2 điều kiện")
 
 st.caption("VNS Quant – MA Breakout • Bộ lọc kỹ thuật độc lập")
+
+
+st.divider()
+st.title("🚀 VNS Quant – Long Base Breakout")
+st.caption("Bộ lọc độc lập: nền tích lũy 3–6 tháng, MA đi ngang, khối lượng cạn dần; tìm breakout trong 7 phiên gần nhất với khối lượng lớn.")
+
+long_base_records = []
+lb_progress = st.progress(0, text="Đang tìm nền tích lũy và breakout…")
+lb_items = list(price_map.items())
+with ThreadPoolExecutor(max_workers=8) as pool:
+    lb_futures = {pool.submit(analyze_long_base_breakout, symbol, frame): symbol for symbol, frame in lb_items}
+    for done, future in enumerate(as_completed(lb_futures), start=1):
+        try:
+            item = future.result()
+            if item is not None:
+                long_base_records.append(item)
+        except Exception as exc:
+            st.warning(f"Lỗi phân tích Long Base {lb_futures[future]}: {exc}")
+        lb_progress.progress(done / max(len(lb_items), 1), text=f"Đang kiểm tra nền… {done}/{len(lb_items)} mã")
+lb_progress.empty()
+
+long_base_results = pd.DataFrame(long_base_records)
+if not long_base_results.empty:
+    long_base_results["_priority"] = long_base_results["Trạng thái"].map(
+        {"Mới breakout": 0, "Nền tốt, chờ breakout": 1}
+    )
+    long_base_results = long_base_results.sort_values(
+        ["_priority", "KL breakout / TB20", "Biên độ nền (%)"],
+        ascending=[True, False, True], na_position="last"
+    ).drop(columns="_priority").reset_index(drop=True)
+
+if long_base_results.empty:
+    st.info("Chưa tìm thấy mã đáp ứng đầy đủ cấu trúc nền tích lũy và điều kiện breakout.")
+else:
+    breakout_only = long_base_results[long_base_results["Trạng thái"] == "Mới breakout"]
+    waiting_only = long_base_results[long_base_results["Trạng thái"] == "Nền tốt, chờ breakout"]
+    b1, b2, b3 = st.columns(3)
+    b1.metric("Vừa breakout", len(breakout_only))
+    b2.metric("Chờ breakout", len(waiting_only))
+    b3.metric("Tổng ứng viên", len(long_base_results))
+    st.dataframe(long_base_results[[
+        "Mã", "Trạng thái", "Số phiên nền", "Ngày breakout",
+        "Số phiên từ breakout", "Giá hiện tại", "Kháng cự nền",
+        "Biên độ nền (%)", "KL breakout / TB20", "GTGD phiên breakout (tỷ)"
+    ]].round(2), use_container_width=True, hide_index=True)
+    st.download_button(
+        "Tải danh sách Long Base Breakout CSV",
+        long_base_results.to_csv(index=False).encode("utf-8-sig"),
+        "vns_quant_long_base_breakout.csv",
+        "text/csv"
+    )
+    chart_symbols = long_base_results["Mã"].tolist()
+    lb_selected = st.selectbox("Xem biểu đồ ứng viên Long Base", chart_symbols, key="long_base_chart_symbol")
+    lb_frame = price_map[lb_selected].tail(260).copy()
+    lb_frame["MA20"] = lb_frame["Close"].rolling(20).mean()
+    lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
+    lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
+    try:
+        import plotly.graph_objects as go
+        lb_fig = go.Figure()
+        lb_fig.add_trace(go.Candlestick(
+            x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
+            low=lb_frame["Low"], close=lb_frame["Close"], name="Giá"
+        ))
+        for column in ("MA20", "MA50", "MA200"):
+            lb_fig.add_trace(go.Scatter(x=lb_frame.index, y=lb_frame[column], mode="lines", name=column))
+        lb_fig.update_layout(
+            title=f"{lb_selected} – Long Base Breakout", height=620,
+            xaxis_rangeslider_visible=False, hovermode="x unified"
+        )
+        st.plotly_chart(lb_fig, use_container_width=True)
+    except Exception as exc:
+        st.warning(f"Không thể vẽ biểu đồ Long Base: {exc}")
+
+with st.expander("Phương pháp Long Base Breakout"):
+    st.markdown("""
+    - Kiểm tra nền dài 63 hoặc 126 phiên; biên độ High cao nhất / Low thấp nhất không quá 15%.
+    - MA50 và MA200 có biên độ trong nền không quá 15%; MA50 nằm trên MA200 và không giảm mạnh.
+    - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
+    - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
+    - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD phiên breakout tối thiểu 2 tỷ đồng.
+    - Giá đóng cửa nằm trong 30% phía trên biên độ nến breakout.
+    - Tìm breakout trong 7 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 3%.
+    - Đây là bộ lọc kỹ thuật, cần kiểm tra biểu đồ từng mã trước khi ra quyết định.
+    """)
