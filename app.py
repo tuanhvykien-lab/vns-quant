@@ -177,7 +177,7 @@ def load_prices(symbols):
 
 
 def analyze_long_base_breakout(symbol, frame):
-    """Find 3-6 month accumulation bases and recent high-volume breakouts."""
+    """Find 3-month accumulation bases and recent high-volume breakouts."""
     if frame is None or len(frame) < 150:
         return None
     data = frame.copy().sort_index()
@@ -197,7 +197,7 @@ def analyze_long_base_breakout(symbol, frame):
 
     def base_quality(start, end):
         # The end index is exclusive; breakout day is never part of the base.
-        if end - start not in (63, 126):
+        if end - start != 63:
             return None
         bh = float(high.iloc[start:end].max())
         bl = float(low.iloc[start:end].min())
@@ -237,7 +237,7 @@ def analyze_long_base_breakout(symbol, frame):
     # Search most recent 7 completed daily bars for a breakout.
     breakout_matches = []
     for idx in range(max(126, n - 7), n):
-        for length in (126, 63):
+        for length in (63,):
             start, end = idx - length, idx
             if start < 0:
                 continue
@@ -295,7 +295,7 @@ def analyze_long_base_breakout(symbol, frame):
             }
     return None
 st.title("🚀 VNS Quant – Long Base Breakout")
-st.caption("Bộ lọc duy nhất: nền tích lũy 3–6 tháng, MA đi ngang, khối lượng cạn dần; breakout trong 7 phiên gần nhất với khối lượng lớn.")
+st.caption("Bộ lọc duy nhất: nền tích lũy khoảng 3 tháng (63 phiên), MA50 đi ngang hơi hướng lên, khối lượng cạn dần; breakout trong 7 phiên gần nhất với khối lượng lớn.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -397,7 +397,7 @@ else:
 
 with st.expander("Phương pháp Long Base Breakout"):
     st.markdown("""
-    - Kiểm tra nền dài 63 hoặc 126 phiên; biên độ High cao nhất / Low thấp nhất không quá 15%.
+    - Chỉ kiểm tra nền dài 63 phiên (khoảng 3 tháng); biên độ High cao nhất / Low thấp nhất không quá 15%.
     - Chỉ xét MA50: biên độ trong nền không quá 15%; trong 21 phiên cuối nền, MA50 phải đi ngang và hơi hướng lên (tăng từ 0% đến tối đa 3%).
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
