@@ -193,6 +193,10 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     if any(value >= float(sideways_limit_pct) for value in sideways_ranges.values()):
         return None
 
+    # Xu hướng hiện tại: MA50 phải nằm trên MA200.
+    if pd.isna(ma50.iloc[-1]) or pd.isna(ma200.iloc[-1]) or ma50.iloc[-1] <= ma200.iloc[-1]:
+        return None
+
     # Giá hiện tại vẫn phải nằm trên MA20; lần cắt lên phải xảy ra trong 7 phiên gần nhất.
     if len(data) < 8 or pd.isna(close.iloc[-1]) or pd.isna(ma20.iloc[-1]):
         return None
@@ -233,7 +237,7 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     }
 
 st.title("📈 VNS Quant – MA Breakout")
-st.caption("GTGD bình quân 20 phiên ≥ 2 tỷ đồng/phiên; MA50 và MA200 đi ngang trong 3 tháng với biên độ dưới 10%; giá hiện tại nằm trên MA20 và đã cắt lên MA20 trong 7 phiên gần nhất.")
+st.caption("GTGD bình quân 20 phiên ≥ 2 tỷ đồng/phiên; MA50 và MA200 đi ngang trong 3 tháng với biên độ dưới 10%; MA50 hiện nằm trên MA200; giá hiện tại nằm trên MA20 và đã cắt lên MA20 trong 7 phiên gần nhất.")
 
 with st.sidebar:
     st.header("Điều kiện bộ lọc")
@@ -343,7 +347,7 @@ with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
     - **Tích lũy:** MA50 và MA200 đều có biên độ toàn phần nhỏ hơn 10% (hoặc ngưỡng chỉnh ở thanh bên) trong 63 phiên gần nhất, xấp xỉ 3 tháng.
     - **Thanh khoản:** giá trị giao dịch bình quân 20 phiên gần nhất (Close × Volume) phải đạt tối thiểu 2 tỷ đồng/phiên; mã không đạt bị loại.
-    - **Bứt phá MA20:** giá hiện tại vẫn nằm trên MA20; phiên cắt lên gần nhất xảy ra trong tối đa 7 phiên giao dịch gần nhất. Bảng hiển thị số phiên kể từ lúc cắt lên.
+    - **Xu hướng:** MA50 hiện tại phải nằm trên MA200.\n    - **Bứt phá MA20:** giá hiện tại vẫn nằm trên MA20; phiên cắt lên gần nhất xảy ra trong tối đa 7 phiên giao dịch gần nhất. Bảng hiển thị số phiên kể từ lúc cắt lên.
     - Không yêu cầu MA50 cắt MA200; không bắt buộc giá nằm trên MA50 hoặc MA200.
     - **Dữ liệu:** KBS công khai là nguồn chính, Yahoo Finance là nguồn dự phòng; một số mã có thể thiếu lịch sử hoặc dữ liệu điều chỉnh.
     - Đây là bộ lọc kỹ thuật, không phải khuyến nghị mua bán.
