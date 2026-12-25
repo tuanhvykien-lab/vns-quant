@@ -192,7 +192,6 @@ def analyze_long_base_breakout(symbol, frame):
 
     high, low, close, volume = (data[c] for c in required)
     ma50 = close.rolling(50).mean()
-    ma200 = close.rolling(200).mean()
     turnover = close * volume
     n = len(data)
 
@@ -209,20 +208,16 @@ def analyze_long_base_breakout(symbol, frame):
             return None
 
         m50 = ma50.iloc[start:end].dropna()
-        m200 = ma200.iloc[start:end].dropna()
-        if len(m50) < 40 or len(m200) < 10:
+        if len(m50) < 40:
             return None
         m50_range = (float(m50.max()) / float(m50.min()) - 1.0) * 100.0
-        m200_range = (float(m200.max()) / float(m200.min()) - 1.0) * 100.0
-        if m50_range > 15.0 or m200_range > 15.0:
+        if m50_range > 15.0:
             return None
 
         # Prefer a flat-to-rising MA50 rather than a clearly declining trend.
         slope_start = max(start, end - 21)
         slope_ma50 = ma50.iloc[slope_start:end].dropna()
         if len(slope_ma50) < 2 or slope_ma50.iloc[-1] < slope_ma50.iloc[0] * 0.97:
-            return None
-        if ma50.iloc[end - 1] <= ma200.iloc[end - 1]:
             return None
 
         # Volume should dry up toward the end of the base.
@@ -232,7 +227,7 @@ def analyze_long_base_breakout(symbol, frame):
             return None
         return {
             "base_high": bh, "base_low": bl, "base_range": base_range,
-            "ma50_range": m50_range, "ma200_range": m200_range,
+            "ma50_range": m50_range,
             "volume_dryup": (1.0 - last_vol / first_vol) * 100.0,
         }
 
@@ -380,7 +375,6 @@ else:
     lb_frame = price_map[lb_selected].tail(260).copy()
     lb_frame["MA20"] = lb_frame["Close"].rolling(20).mean()
     lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
-    lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
     try:
         import plotly.graph_objects as go
         lb_fig = go.Figure()
@@ -388,7 +382,7 @@ else:
             x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
             low=lb_frame["Low"], close=lb_frame["Close"], name="Giá"
         ))
-        for column in ("MA20", "MA50", "MA200"):
+        for column in ("MA20", "MA50"):
             lb_fig.add_trace(go.Scatter(x=lb_frame.index, y=lb_frame[column], mode="lines", name=column))
         lb_fig.update_layout(
             title=f"{lb_selected} – Long Base Breakout", height=620,
@@ -401,7 +395,7 @@ else:
 with st.expander("Phương pháp Long Base Breakout"):
     st.markdown("""
     - Kiểm tra nền dài 63 hoặc 126 phiên; biên độ High cao nhất / Low thấp nhất không quá 15%.
-    - MA50 và MA200 có biên độ trong nền không quá 15%; MA50 nằm trên MA200 và không giảm mạnh.
+    - Chỉ xét MA50: biên độ trong nền không quá 15%; MA50 đi ngang hoặc hơi hướng lên, không giảm quá 3% trong 21 phiên cuối nền.
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
     - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD trung bình 20 phiên trước breakout tối thiểu 2 tỷ đồng.
