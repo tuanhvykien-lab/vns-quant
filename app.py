@@ -214,10 +214,13 @@ def analyze_long_base_breakout(symbol, frame):
         if m50_range > 15.0:
             return None
 
-        # Prefer a flat-to-rising MA50 rather than a clearly declining trend.
+        # MA50 must be sideways with a slight upward bias over the final 21 sessions.
         slope_start = max(start, end - 21)
         slope_ma50 = ma50.iloc[slope_start:end].dropna()
-        if len(slope_ma50) < 2 or slope_ma50.iloc[-1] < slope_ma50.iloc[0] * 0.97:
+        if len(slope_ma50) < 2 or slope_ma50.iloc[0] <= 0:
+            return None
+        ma50_change_21 = (float(slope_ma50.iloc[-1]) / float(slope_ma50.iloc[0]) - 1.0) * 100.0
+        if ma50_change_21 < 0.0 or ma50_change_21 > 3.0:
             return None
 
         # Volume should dry up toward the end of the base.
@@ -395,7 +398,7 @@ else:
 with st.expander("Phương pháp Long Base Breakout"):
     st.markdown("""
     - Kiểm tra nền dài 63 hoặc 126 phiên; biên độ High cao nhất / Low thấp nhất không quá 15%.
-    - Chỉ xét MA50: biên độ trong nền không quá 15%; MA50 đi ngang hoặc hơi hướng lên, không giảm quá 3% trong 21 phiên cuối nền.
+    - Chỉ xét MA50: biên độ trong nền không quá 15%; trong 21 phiên cuối nền, MA50 phải đi ngang và hơi hướng lên (tăng từ 0% đến tối đa 3%).
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
     - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD trung bình 20 phiên trước breakout tối thiểu 2 tỷ đồng.
