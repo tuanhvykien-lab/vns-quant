@@ -193,6 +193,19 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
     if any(value >= float(sideways_limit_pct) for value in sideways_ranges.values()):
         return None
 
+    # Độ dốc trong 63 phiên: MA50 được đi ngang hoặc tăng nhẹ (0% đến +5%);
+    # MA200 phải đi ngang (thay đổi ròng trong khoảng -3% đến +3%).
+    ma50_start, ma50_end = float(ma50.iloc[-63]), float(ma50.iloc[-1])
+    ma200_start, ma200_end = float(ma200.iloc[-63]), float(ma200.iloc[-1])
+    if ma50_start <= 0 or ma200_start <= 0:
+        return None
+    ma50_change_3m = (ma50_end / ma50_start - 1.0) * 100.0
+    ma200_change_3m = (ma200_end / ma200_start - 1.0) * 100.0
+    if not (0.0 <= ma50_change_3m <= 5.0):
+        return None
+    if not (-3.0 <= ma200_change_3m <= 3.0):
+        return None
+
     # Giá tích lũy: biên độ High cao nhất / Low thấp nhất trong 63 phiên không quá 10%.
     high = pd.to_numeric(data["High"], errors="coerce").tail(63).dropna()
     low = pd.to_numeric(data["Low"], errors="coerce").tail(63).dropna()
@@ -242,12 +255,14 @@ def analyze_golden_cross(symbol, frame, cross_window=20, sideways_limit_pct=10.0
         "MA200": float(ma200.iloc[-1]),
         "MA50 biên độ 3T": sideways_ranges["MA50"] / 100.0,
         "MA200 biên độ 3T": sideways_ranges["MA200"] / 100.0,
+        "MA50 thay đổi 3T": ma50_change_3m / 100.0,
+        "MA200 thay đổi 3T": ma200_change_3m / 100.0,
         "Biên độ giá 3T": price_range_3m / 100.0,
         "GTGD TB 20P": float(avg_value_20) if pd.notna(avg_value_20) else np.nan,
     }
 
 st.title("📈 VNS Quant – MA Breakout")
-st.caption("GTGD bình quân 20 phiên ≥ 2 tỷ đồng/phiên; MA50 và MA200 đi ngang trong 3 tháng với biên độ dưới 10%; Giá biến động không quá 10% trong 3 tháng (High/Low); MA50 hiện nằm trên MA200; giá hiện tại nằm trên MA20 và đã cắt lên MA20 trong 7 phiên gần nhất.")
+st.caption("GTGD bình quân 20 phiên ≥ 2 tỷ đồng/phiên; MA50 đi ngang hoặc tăng nhẹ (0–5%) trong 3 tháng; MA200 đi ngang (±3%); biên độ từng MA dưới 10%; giá biến động không quá 10% trong 3 tháng; MA50 nằm trên MA200; giá cắt lên MA20 trong 7 phiên gần nhất và hiện vẫn nằm trên MA20.")
 
 with st.sidebar:
     st.header("Điều kiện bộ lọc")
@@ -313,7 +328,7 @@ else:
     display = results.copy()
     for column in ("Giá đóng cửa", "MA20", "MA50", "MA200"):
         display[column] = display[column].map(lambda value: f"{value:,.0f}")
-    for column in ("MA50 biên độ 3T", "MA200 biên độ 3T", "Biên độ giá 3T"):
+    for column in ("MA50 biên độ 3T", "MA200 biên độ 3T", "MA50 thay đổi 3T", "MA200 thay đổi 3T", "Biên độ giá 3T"):
         display[column] = display[column].map(lambda value: f"{value:+.1%}")
     display["GTGD TB 20P"] = display["GTGD TB 20P"].map(lambda value: f"{value / 1_000_000_000:,.2f}")
     display["Ngày bứt phá MA20"] = pd.to_datetime(display["Ngày bứt phá MA20"]).dt.strftime("%d/%m/%Y")
@@ -355,7 +370,8 @@ else:
 
 with st.expander("Phương pháp và lưu ý"):
     st.markdown("""
-    - **Tích lũy:** MA50 và MA200 đều có biên độ toàn phần nhỏ hơn 10% (hoặc ngưỡng chỉnh ở thanh bên) trong 63 phiên gần nhất, xấp xỉ 3 tháng.
+    - **MA50:** biên độ toàn phần dưới ngưỡng ở thanh bên và mức MA50 cuối kỳ so với đầu kỳ trong 63 phiên nằm trong khoảng 0% đến +5% (đi ngang hoặc hơi hướng lên).
+    - **MA200:** biên độ toàn phần dưới ngưỡng ở thanh bên và mức MA200 cuối kỳ so với đầu kỳ trong 63 phiên nằm trong khoảng -3% đến +3% (đi ngang).
     - **Thanh khoản:** giá trị giao dịch bình quân 20 phiên gần nhất (Close × Volume) phải đạt tối thiểu 2 tỷ đồng/phiên; mã không đạt bị loại.
     - **Biên độ giá:** High cao nhất / Low thấp nhất trong 63 phiên gần nhất (xấp xỉ 3 tháng) không quá 10%.\n    - **Xu hướng:** MA50 hiện tại phải nằm trên MA200.\n    - **Bứt phá MA20:** giá hiện tại vẫn nằm trên MA20; phiên cắt lên gần nhất xảy ra trong tối đa 7 phiên giao dịch gần nhất. Bảng hiển thị số phiên kể từ lúc cắt lên.
     - Không yêu cầu MA50 cắt MA200; không bắt buộc giá nằm trên MA50 hoặc MA200.
