@@ -253,11 +253,12 @@ def analyze_long_base_breakout(symbol, frame):
             vol_now = float(volume.iloc[idx])
             vol_ratio = vol_now / vol_avg if vol_avg > 0 else 0.0
             value_now = float(turnover.iloc[idx])
+            avg_turnover_20 = float(turnover.iloc[max(0, idx - 20):idx].mean())
             candle_range = float(high.iloc[idx] - low.iloc[idx])
             close_position = ((close_now - float(low.iloc[idx])) / candle_range) if candle_range > 0 else 0.0
             if (close_now > resistance * 1.01 and close_prev <= resistance * 1.01
                     and close_now > float(ma50.iloc[idx]) and vol_ratio >= 1.5
-                    and value_now >= 2_000_000_000 and close_position >= 0.70
+                    and avg_turnover_20 >= 2_000_000_000 and close_position >= 0.70
                     and float(close.iloc[-1]) > resistance):
                 breakout_matches.append({
                     **quality, "Mã": symbol, "Trạng thái": "Mới breakout",
@@ -267,7 +268,7 @@ def analyze_long_base_breakout(symbol, frame):
                     "Giá hiện tại": float(close.iloc[-1]),
                     "Biên độ nền (%)": quality["base_range"],
                     "KL breakout / TB20": vol_ratio,
-                    "GTGD phiên breakout (tỷ)": value_now / 1e9,
+                    "GTGD TB20 trước breakout (tỷ)": avg_turnover_20 / 1e9,
                 })
         if breakout_matches:
             break
@@ -292,7 +293,7 @@ def analyze_long_base_breakout(symbol, frame):
                 "Số phiên nền": length, "Kháng cự nền": resistance,
                 "Giá hiện tại": current, "Biên độ nền (%)": quality["base_range"],
                 "KL breakout / TB20": np.nan,
-                "GTGD phiên breakout (tỷ)": np.nan,
+                "GTGD TB20 trước breakout (tỷ)": np.nan,
             }
     return None
 st.title("🚀 VNS Quant – Long Base Breakout")
@@ -366,7 +367,7 @@ else:
     st.dataframe(long_base_results[[
         "Mã", "Trạng thái", "Số phiên nền", "Ngày breakout",
         "Số phiên từ breakout", "Giá hiện tại", "Kháng cự nền",
-        "Biên độ nền (%)", "KL breakout / TB20", "GTGD phiên breakout (tỷ)"
+        "Biên độ nền (%)", "KL breakout / TB20", "GTGD TB20 trước breakout (tỷ)"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách Long Base Breakout CSV",
@@ -403,7 +404,7 @@ with st.expander("Phương pháp Long Base Breakout"):
     - MA50 và MA200 có biên độ trong nền không quá 15%; MA50 nằm trên MA200 và không giảm mạnh.
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
-    - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD phiên breakout tối thiểu 2 tỷ đồng.
+    - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD trung bình 20 phiên trước breakout tối thiểu 2 tỷ đồng.
     - Giá đóng cửa nằm trong 30% phía trên biên độ nến breakout.
     - Tìm breakout trong 7 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 3%.
     - Đây là bộ lọc kỹ thuật, cần kiểm tra biểu đồ từng mã trước khi ra quyết định.
