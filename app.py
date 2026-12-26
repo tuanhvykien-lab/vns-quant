@@ -266,7 +266,7 @@ def analyze_long_base_breakout(symbol, frame):
                     "Giá hiện tại": float(close.iloc[-1]),
                     "Biên độ nền (%)": quality["base_range"],
                     "KL breakout / TB20": vol_ratio,
-                    "GTGD TB20 trước breakout (tỷ)": avg_turnover_20 / 1e9,
+                    "GTGD TB20 (tỷ)": avg_turnover_20 / 1e9,
                 })
         if breakout_matches:
             break
@@ -284,14 +284,17 @@ def analyze_long_base_breakout(symbol, frame):
         resistance = quality["base_high"]
         current = float(close.iloc[-1])
         distance = (resistance / current - 1.0) * 100.0 if current > 0 else 999.0
-        if 0 <= distance <= 3.0:
+        # Apply the same minimum liquidity rule to waiting bases, not only breakout stocks.
+        # Use the latest 20 completed sessions; turnover is close (VND) * volume (shares).
+        latest_avg_turnover_20 = float(turnover.iloc[max(0, n - 20):n].mean())
+        if 0 <= distance <= 3.0 and latest_avg_turnover_20 >= 2_000_000_000:
             return {
                 **quality, "Mã": symbol, "Trạng thái": "Nền tốt, chờ breakout",
                 "Ngày breakout": "—", "Số phiên từ breakout": np.nan,
                 "Số phiên nền": length, "Kháng cự nền": resistance,
                 "Giá hiện tại": current, "Biên độ nền (%)": quality["base_range"],
                 "KL breakout / TB20": np.nan,
-                "GTGD TB20 trước breakout (tỷ)": np.nan,
+                "GTGD TB20 (tỷ)": latest_avg_turnover_20 / 1e9,
             }
     return None
 st.title("🚀 VNS Quant – Long Base Breakout")
@@ -365,7 +368,7 @@ else:
     st.dataframe(long_base_results[[
         "Mã", "Trạng thái", "Số phiên nền", "Ngày breakout",
         "Số phiên từ breakout", "Giá hiện tại", "Kháng cự nền",
-        "Biên độ nền (%)", "KL breakout / TB20", "GTGD TB20 trước breakout (tỷ)"
+        "Biên độ nền (%)", "KL breakout / TB20", "GTGD TB20 (tỷ)"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách Long Base Breakout CSV",
@@ -401,7 +404,8 @@ with st.expander("Phương pháp Long Base Breakout"):
     - Chỉ xét MA50: biên độ trong nền không quá 15%; trong 21 phiên cuối nền, MA50 phải đi ngang và hơi hướng lên (tăng từ 0% đến tối đa 3%).
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
-    - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó; GTGD trung bình 20 phiên trước breakout tối thiểu 2 tỷ đồng.
+    - Thanh khoản bắt buộc cho cả mã chờ breakout và mã đã breakout: GTGD trung bình 20 phiên gần nhất (close × volume) tối thiểu 2 tỷ đồng/phiên. Với mã đã breakout, tính 20 phiên trước ngày breakout; với mã chờ, tính 20 phiên gần nhất.
+    - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó.
     - Giá đóng cửa nằm trong 30% phía trên biên độ nến breakout.
     - Tìm breakout trong 5 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 3%.
     - Đây là bộ lọc kỹ thuật, cần kiểm tra biểu đồ từng mã trước khi ra quyết định.
