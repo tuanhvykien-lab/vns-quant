@@ -287,7 +287,7 @@ def analyze_long_base_breakout(symbol, frame):
         # Apply the same minimum liquidity rule to waiting bases, not only breakout stocks.
         # Use the latest 20 completed sessions; turnover is close (VND) * volume (shares).
         latest_avg_turnover_20 = float(turnover.iloc[max(0, n - 20):n].mean())
-        if 0 <= distance <= 3.0 and latest_avg_turnover_20 >= 2_000_000_000:
+        if 0 <= distance <= 5.0 and latest_avg_turnover_20 >= 2_000_000_000:
             return {
                 **quality, "Mã": symbol, "Trạng thái": "Nền tốt, chờ breakout",
                 "Ngày breakout": "—", "Số phiên từ breakout": np.nan,
@@ -407,7 +407,7 @@ with st.expander("Phương pháp Long Base Breakout"):
     - Thanh khoản bắt buộc cho cả mã chờ breakout và mã đã breakout: GTGD trung bình 20 phiên gần nhất (close × volume) tối thiểu 2 tỷ đồng/phiên. Với mã đã breakout, tính 20 phiên trước ngày breakout; với mã chờ, tính 20 phiên gần nhất.
     - Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó.
     - Giá đóng cửa nằm trong 30% phía trên biên độ nến breakout.
-    - Tìm breakout trong 5 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 3%.
+    - Tìm breakout trong 5 phiên gần nhất; nền chưa breakout được đưa vào nhóm chờ nếu giá cách kháng cự tối đa 5%.
     - Đây là bộ lọc kỹ thuật, cần kiểm tra biểu đồ từng mã trước khi ra quyết định.
     """)
 
