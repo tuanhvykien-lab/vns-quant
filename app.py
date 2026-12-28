@@ -380,6 +380,7 @@ else:
     lb_selected = st.selectbox("Xem biểu đồ ứng viên Long Base", chart_symbols, key="long_base_chart_symbol")
     lb_frame = price_map[lb_selected].tail(260).copy()
     lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
+    lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
     try:
         import plotly.graph_objects as go
         lb_fig = go.Figure()
@@ -387,7 +388,7 @@ else:
             x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
             low=lb_frame["Low"], close=lb_frame["Close"], name="Giá"
         ))
-        for column in ("MA50",):
+        for column in ("MA50", "MA200"):
             lb_fig.add_trace(go.Scatter(x=lb_frame.index, y=lb_frame[column], mode="lines", name=column))
         lb_fig.update_layout(
             title=f"{lb_selected} – Long Base Breakout", height=620,
