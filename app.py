@@ -316,7 +316,7 @@ with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE…", exp
 latest_dates = [frame.index.max() for frame in price_map.values() if frame is not None and not frame.empty]
 latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
-    f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE בלבד • HOSE: {universe_counts.get('HOSE', 0)} • "
+    f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE • HOSE: {universe_counts.get('HOSE', 0)} • "
     f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
     f"Yahoo: {price_stats['yahoo']} • Dữ liệu mới nhất: "
     f"{latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
