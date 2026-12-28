@@ -204,7 +204,7 @@ def analyze_long_base_breakout(symbol, frame):
         if bl <= 0:
             return None
         base_range = (bh / bl - 1.0) * 100.0
-        if base_range > 15.0:
+        if base_range > 25.0:
             return None
 
         m50 = ma50.iloc[start:end].dropna()
@@ -400,7 +400,7 @@ else:
 
 with st.expander("Phương pháp Long Base Breakout"):
     st.markdown("""
-    - Chỉ kiểm tra nền dài 63 phiên (khoảng 3 tháng); biên độ High cao nhất / Low thấp nhất không quá 15%.
+    - Chỉ kiểm tra nền dài 63 phiên (khoảng 3 tháng); biên độ High cao nhất / Low thấp nhất không quá 25%.
     - Chỉ xét MA50: biên độ trong nền không quá 15%; trong 21 phiên cuối nền, MA50 phải đi ngang và hơi hướng lên (tăng từ 0% đến tối đa 3%).
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền (dấu hiệu cạn cung).
     - Breakout: giá đóng cửa vượt kháng cự nền ít nhất 1%, phiên trước chưa vượt; giá vẫn giữ trên kháng cự.
