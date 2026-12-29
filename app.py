@@ -228,7 +228,8 @@ def analyze_long_base(symbol, frame):
     return {
         "Mã": symbol,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
-        "Giá hiện tại": float(close.iloc[-1]),\n        "MA50 hiện tại": float(ma50.iloc[-1]),
+        "Giá hiện tại": float(close.iloc[-1]),
+        "MA50 hiện tại": float(ma50.iloc[-1]),
         "Biên độ nền (%)": base_range,
         "MA50 thay đổi 21 phiên (%)": ma50_change,
         "Khối lượng giảm (%)": volume_dryup,
