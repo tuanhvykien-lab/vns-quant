@@ -193,7 +193,7 @@ def analyze_long_base(symbol, frame):
     if low <= 0:
         return None
     base_range = (high / low - 1.0) * 100.0
-    if base_range > 25.0:
+    if base_range > 15.0:
         return None
 
     close = data["Close"]
@@ -234,7 +234,7 @@ def analyze_long_base(symbol, frame):
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 25%, MA50 đi ngang/hơi hướng lên, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
+st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 15%, MA50 đi ngang/hơi hướng lên, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -329,7 +329,7 @@ else:
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
     - Chỉ xét HOSE.
-    - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 25%.
+    - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 15%.
     - MA50 trong 21 phiên cuối phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền.
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
