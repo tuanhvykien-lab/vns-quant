@@ -310,6 +310,8 @@ if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
 
 UNIVERSE, universe_counts, universe_source = load_market_universe()
+# VJC is a confirmed HOSE listing; include it even if the public master endpoint omits a row.
+UNIVERSE = sorted(set(UNIVERSE) | {"VJC"})
 if not UNIVERSE:
     st.error("Không lấy được danh sách mã từ KBS. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
     st.stop()
@@ -347,6 +349,60 @@ with ThreadPoolExecutor(max_workers=8) as pool:
 lb_progress.empty()
 
 long_base_results = pd.DataFrame(long_base_records)
+
+# Explicit VJC diagnostics: show the exact gate that prevents it from appearing.
+if "VJC" in price_map:
+    v = price_map["VJC"].copy().sort_index()
+    vdiag = []
+    if len(v) >= 150:
+        vh, vl, vc, vv = (pd.to_numeric(v[c], errors="coerce") for c in ("High", "Low", "Close", "Volume"))
+        vm50 = vc.rolling(50).mean()
+        vt = vc * vv
+        vn = len(v)
+        for vi in range(max(126, vn - 5), vn):
+            vs, ve = vi - 63, vi
+            if vs < 0:
+                continue
+            bh, bl = float(vh.iloc[vs:ve].max()), float(vl.iloc[vs:ve].min())
+            brange = (bh / bl - 1) * 100 if bl > 0 else np.nan
+            slope = vm50.iloc[max(vs, ve - 21):ve].dropna()
+            ma_change = ((float(slope.iloc[-1]) / float(slope.iloc[0]) - 1) * 100
+                         if len(slope) >= 2 and float(slope.iloc[0]) > 0 else np.nan)
+            firstv = float(vv.iloc[vs:min(vs + 20, ve)].mean())
+            lastv = float(vv.iloc[max(vs, ve - 20):ve].mean())
+            avgturn = float(vt.iloc[max(0, vi - 20):vi].mean())
+            volavg = float(vv.iloc[max(0, vi - 20):vi].mean())
+            volratio = float(vv.iloc[vi]) / volavg if volavg > 0 else np.nan
+            candle = float(vh.iloc[vi] - vl.iloc[vi])
+            cpos = (float(vc.iloc[vi]) - float(vl.iloc[vi])) / candle if candle > 0 else np.nan
+            tests = {
+                "Nền 63 phiên": ve - vs == 63,
+                "Biên độ nền ≤25%": brange <= 25,
+                "MA50 21 phiên: 0% đến +3%": 0 <= ma_change <= 3,
+                "Khối lượng cạn dần": firstv > 0 and lastv <= firstv,
+                "Giá đóng cửa > MA50": float(vc.iloc[vi]) > float(vm50.iloc[vi]),
+                "GTGD TB20 trước breakout ≥2 tỷ": avgturn >= 2_000_000_000,
+                "Nến đóng ở 30% phía trên": cpos >= .70,
+                "Đóng cửa vượt kháng cự": float(vc.iloc[vi]) > bh,
+                "Giữ trên kháng cự đến hiện tại": float(vc.iloc[-1]) > bh,
+            }
+            vdiag.append({
+                "Ngày kiểm tra": v.index[vi].strftime("%d/%m/%Y"),
+                "Kháng cự nền": bh, "Đóng cửa": float(vc.iloc[vi]),
+                "Biên độ nền (%)": brange, "MA50 đổi 21 phiên (%)": ma_change,
+                "GTGD TB20 (tỷ)": avgturn / 1e9, "KL / TB20": volratio,
+                "Vị trí đóng cửa nến": cpos,
+                "Điều kiện chưa đạt": ", ".join(k for k, ok in tests.items() if not ok) or "Đạt các điều kiện nền/cơ bản",
+            })
+    with st.expander("Chẩn đoán riêng VJC – điều kiện nào đang loại mã? ", expanded=True):
+        if vdiag:
+            st.dataframe(pd.DataFrame(vdiag).tail(5), use_container_width=True, hide_index=True)
+        else:
+            st.warning("Có mã VJC trong danh sách nhưng dữ liệu giá không đủ 150 phiên.")
+elif "VJC" not in price_map:
+    with st.expander("Chẩn đoán riêng VJC – điều kiện nào đang loại mã?", expanded=True):
+        st.error("Không tải được dữ liệu giá VJC từ cả nguồn KBS lẫn Yahoo; lỗi nằm ở khâu dữ liệu, chưa phải bộ lọc.")
+
 if not long_base_results.empty:
     long_base_results["_priority"] = long_base_results["Trạng thái"].map(
         {"Mới breakout": 0, "Vừa vượt kháng cự – chờ xác nhận": 1, "Nền tốt, chờ breakout": 2}
