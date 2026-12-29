@@ -199,12 +199,10 @@ def analyze_long_base(symbol, frame):
     close = data["Close"]
     ma50 = close.rolling(50).mean()
     ma50_base = ma50.loc[base.index].dropna()
-    if len(ma50_base) < 40:
+    if len(ma50_base) < 63 or float(ma50_base.iloc[0]) <= 0:
         return None
-    ma50_last21 = ma50_base.tail(21)
-    if len(ma50_last21) < 2 or float(ma50_last21.iloc[0]) <= 0:
-        return None
-    ma50_change = (float(ma50_last21.iloc[-1]) / float(ma50_last21.iloc[0]) - 1.0) * 100.0
+    # Measure MA50 direction across the full 63-session accumulation base.
+    ma50_change = (float(ma50_base.iloc[-1]) / float(ma50_base.iloc[0]) - 1.0) * 100.0
     if not 0.0 <= ma50_change <= 3.0:
         return None
 
@@ -226,7 +224,7 @@ def analyze_long_base(symbol, frame):
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
         "Biên độ nền (%)": base_range,
-        "MA50 thay đổi 21 phiên (%)": ma50_change,
+        "MA50 thay đổi 63 phiên (%)": ma50_change,
         "Khối lượng giảm (%)": volume_dryup,
         "GTGD TB20 (tỷ)": avg_turnover_20 / 1e9,
         "Số phiên nền": 63,
@@ -234,7 +232,7 @@ def analyze_long_base(symbol, frame):
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, MA50 đi ngang/hơi hướng lên, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
+st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, MA50 đi ngang/hơi hướng lên trong 63 phiên, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -330,7 +328,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
     - Chỉ xét HOSE.
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
-    - MA50 trong 21 phiên cuối phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
+    - MA50 trong toàn bộ 63 phiên nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền.
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Không kiểm tra, đo lường hoặc phân loại breakout.
