@@ -198,6 +198,9 @@ def analyze_long_base(symbol, frame):
 
     close = data["Close"]
     ma50 = close.rolling(50).mean()
+    # Current closing price must be above the current MA50.
+    if pd.isna(ma50.iloc[-1]) or float(close.iloc[-1]) <= float(ma50.iloc[-1]):
+        return None
     ma50_base = ma50.loc[base.index].dropna()
     if len(ma50_base) < 63 or float(ma50_base.iloc[0]) <= 0:
         return None
@@ -225,7 +228,7 @@ def analyze_long_base(symbol, frame):
     return {
         "Mã": symbol,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
-        "Giá hiện tại": float(close.iloc[-1]),
+        "Giá hiện tại": float(close.iloc[-1]),\n        "MA50 hiện tại": float(ma50.iloc[-1]),
         "Biên độ nền (%)": base_range,
         "MA50 thay đổi 21 phiên (%)": ma50_change,
         "Khối lượng giảm (%)": volume_dryup,
@@ -235,7 +238,7 @@ def analyze_long_base(symbol, frame):
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
+st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá hiện tại nằm trên MA50 và MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -295,7 +298,7 @@ else:
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
     st.dataframe(long_base_results[[
-        "Mã", "Ngày dữ liệu", "Giá hiện tại", "Số phiên nền",
+        "Mã", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
         "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
         "Khối lượng giảm (%)", "GTGD TB20 (tỷ)"
     ]].round(2), use_container_width=True, hide_index=True)
@@ -331,7 +334,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
     - Chỉ xét HOSE.
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
-    - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
+    - Giá đóng cửa hiện tại phải nằm trên MA50.\n    - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền.
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Không kiểm tra, đo lường hoặc phân loại breakout.
