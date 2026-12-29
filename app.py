@@ -19,8 +19,8 @@ KBS_HEADERS = {
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    """Load HOSE-listed stocks only from the KBS public master."""
-    boards = ("HOSE",)
+    """Load listed stocks from HOSE, HNX and UPCoM using the KBS public master."""
+    boards = ("HOSE", "HNX", "UPCOM")
     try:
         response = requests.get(KBS_BASE + "/stock/search/data", headers=KBS_HEADERS, timeout=25)
         response.raise_for_status()
@@ -36,7 +36,10 @@ def load_market_universe():
                 continue
             if "HOSE" in exchange or "HSX" in exchange:
                 by_exchange["HOSE"].add(symbol)
-            # Ignore non-HOSE symbols; this app intentionally scans HOSE only.
+            elif "UPCOM" in exchange or "UP CO M" in exchange:
+                by_exchange["UPCOM"].add(symbol)
+            elif "HNX" in exchange:
+                by_exchange["HNX"].add(symbol)
         symbols = sorted(set().union(*by_exchange.values()))
         if symbols:
             return symbols, {board: len(items) for board, items in by_exchange.items()}, "KBS public stock master"
@@ -256,14 +259,14 @@ if not UNIVERSE:
     st.error("Không lấy được danh sách mã từ KBS. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
     st.stop()
 
-with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã HOSE…", expanded=False) as status:
+with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã trên HOSE, HNX và UPCoM…", expanded=False) as status:
     price_map, failed, price_stats = load_prices(tuple(UNIVERSE))
     status.update(label=f"Đã tải dữ liệu {len(price_map)}/{len(UNIVERSE)} mã.", state="complete")
 
 latest_dates = [frame.index.max() for frame in price_map.values() if frame is not None and not frame.empty]
 latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
-    f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE • HOSE: {universe_counts.get('HOSE', 0)} • "
+    f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
     f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
     f"Yahoo: {price_stats['yahoo']} • Dữ liệu mới nhất: "
     f"{latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
@@ -271,7 +274,7 @@ st.caption(
 m1, m2, m3 = st.columns(3)
 m1.metric("Mã có dữ liệu giá", len(price_map))
 m2.metric("Thiếu dữ liệu", len(failed))
-m3.metric("Tổng mã HOSE", len(UNIVERSE))
+m3.metric("Tổng mã 3 sàn", len(UNIVERSE))
 
 long_base_records = []
 lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
@@ -333,7 +336,7 @@ else:
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
-    - Chỉ xét HOSE.
+- Quét cả 3 sàn: HOSE, HNX và UPCoM.
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.\n    - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền.
