@@ -36,10 +36,7 @@ def load_market_universe():
                 continue
             if "HOSE" in exchange or "HSX" in exchange:
                 by_exchange["HOSE"].add(symbol)
-            elif "HNX" in exchange:
-                by_exchange["HNX"].add(symbol)
-            elif "UPCOM" in exchange or "UP CO" in exchange:
-                by_exchange["UPCOM"].add(symbol)
+            # Ignore non-HOSE symbols; this app intentionally scans HOSE only.
         symbols = sorted(set().union(*by_exchange.values()))
         if symbols:
             return symbols, {board: len(items) for board, items in by_exchange.items()}, "KBS public stock master"
@@ -250,12 +247,20 @@ def analyze_long_base_breakout(symbol, frame):
             avg_turnover_20 = float(turnover.iloc[max(0, idx - 20):idx].mean())
             candle_range = float(high.iloc[idx] - low.iloc[idx])
             close_position = ((close_now - float(low.iloc[idx])) / candle_range) if candle_range > 0 else 0.0
-            if (close_now > resistance * 1.01 and close_prev <= resistance * 1.01
-                    and close_now > float(ma50.iloc[idx]) and vol_ratio >= 1.5
-                    and avg_turnover_20 >= 2_000_000_000 and close_position >= 0.70
-                    and float(close.iloc[-1]) > resistance):
+            # A stock that has crossed resistance must not disappear from both
+            # buckets while it is between the waiting and fully-confirmed thresholds.
+            crossed_resistance = (
+                close_now > resistance and close_prev <= resistance
+                and close_now > float(ma50.iloc[idx])
+                and avg_turnover_20 >= 2_000_000_000
+                and close_position >= 0.70
+                and float(close.iloc[-1]) > resistance
+            )
+            if crossed_resistance:
+                confirmed = close_now > resistance * 1.01 and vol_ratio >= 1.5
                 breakout_matches.append({
-                    **quality, "Mã": symbol, "Trạng thái": "Mới breakout",
+                    **quality, "Mã": symbol,
+                    "Trạng thái": "Mới breakout" if confirmed else "Vừa vượt kháng cự – chờ xác nhận",
                     "Ngày breakout": data.index[idx].strftime("%d/%m/%Y"),
                     "Số phiên từ breakout": n - 1 - idx,
                     "Số phiên nền": length, "Kháng cự nền": resistance,
@@ -344,7 +349,7 @@ lb_progress.empty()
 long_base_results = pd.DataFrame(long_base_records)
 if not long_base_results.empty:
     long_base_results["_priority"] = long_base_results["Trạng thái"].map(
-        {"Mới breakout": 0, "Nền tốt, chờ breakout": 1}
+        {"Mới breakout": 0, "Vừa vượt kháng cự – chờ xác nhận": 1, "Nền tốt, chờ breakout": 2}
     )
     long_base_results = long_base_results.sort_values(
         ["_priority", "KL breakout / TB20", "Biên độ nền (%)"],
@@ -355,11 +360,13 @@ if long_base_results.empty:
     st.info("Chưa tìm thấy mã đáp ứng đầy đủ cấu trúc nền tích lũy và điều kiện breakout.")
 else:
     breakout_only = long_base_results[long_base_results["Trạng thái"] == "Mới breakout"]
+    pending_only = long_base_results[long_base_results["Trạng thái"] == "Vừa vượt kháng cự – chờ xác nhận"]
     waiting_only = long_base_results[long_base_results["Trạng thái"] == "Nền tốt, chờ breakout"]
-    b1, b2, b3 = st.columns(3)
-    b1.metric("Vừa breakout", len(breakout_only))
-    b2.metric("Chờ breakout", len(waiting_only))
-    b3.metric("Tổng ứng viên", len(long_base_results))
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Breakout xác nhận", len(breakout_only))
+    b2.metric("Vượt kháng cự, chờ xác nhận", len(pending_only))
+    b3.metric("Chờ breakout", len(waiting_only))
+    b4.metric("Tổng ứng viên", len(long_base_results))
     st.dataframe(long_base_results[[
         "Mã", "Trạng thái", "Số phiên nền", "Ngày breakout",
         "Số phiên từ breakout", "Giá hiện tại", "Kháng cự nền",
