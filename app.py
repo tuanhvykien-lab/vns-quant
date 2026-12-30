@@ -5,6 +5,7 @@ import streamlit as st
 import yfinance as yf
 import requests
 import unicodedata
+from io import StringIO
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_autorefresh import st_autorefresh
 
@@ -239,6 +240,78 @@ def load_valuation_metrics(symbol):
         return None, None
 
 
+@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+def load_analystbro_valuation():
+    """Fetch the HOSE valuation table published by AnalystBro."""
+    url = "https://analystbro.net/markets/HOSE/stocks/valuation"
+    response = requests.get(
+        url,
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        timeout=30
+    )
+    response.raise_for_status()
+    tables = pd.read_html(StringIO(response.text))
+    if not tables:
+        raise ValueError("Trang AnalystBro không trả về bảng dữ liệu.")
+
+    def norm(value):
+        value = unicodedata.normalize("NFKD", str(value).lower())
+        value = "".join(ch for ch in value if not unicodedata.combining(ch))
+        return "".join(ch for ch in value if ch.isalnum())
+
+    aliases = {
+        "Mã": ("stock", "ticker", "symbol", "ma"),
+        "Ngành": ("sector", "industry", "nganh"),
+        "Giá": ("price", "gia"),
+        "Vốn hóa (tỷ)": ("marketcapvndmillion", "marketcap", "vonhoa"),
+        "P/E": ("pe", "peratio"),
+        "P/B": ("pb", "pbratio"),
+        "P/S": ("ps", "psratio"),
+        "Tỷ suất cổ tức (%)": ("dividendyield", "dividendyieldpercent", "tysuatcotuc"),
+        "Payout ratio (%)": ("payoutratio", "payoutratiopercent"),
+    }
+
+    def to_number(value):
+        if pd.isna(value):
+            return np.nan
+        raw = str(value).strip().replace(",", "").replace("%", "").replace("−", "-")
+        if not raw or raw in ("-", "—", "N/A", "n/a"):
+            return np.nan
+        try:
+            return float(raw)
+        except ValueError:
+            return np.nan
+
+    for table in tables:
+        if isinstance(table.columns, pd.MultiIndex):
+            table.columns = [
+                " ".join(str(part) for part in col if str(part) != "nan").strip()
+                for col in table.columns
+            ]
+        col_lookup = {norm(col): col for col in table.columns}
+        selected = {}
+        for target, candidates in aliases.items():
+            source = next((col_lookup[key] for key in candidates if key in col_lookup), None)
+            if source is not None:
+                selected[target] = source
+        if not all(key in selected for key in ("Mã", "P/E", "P/B", "Tỷ suất cổ tức (%)")):
+            continue
+        result = pd.DataFrame()
+        result["Mã"] = table[selected["Mã"]].astype(str).str.extract(r"([A-Z]{3})", expand=False)
+        for target in ("Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "Tỷ suất cổ tức (%)", "Payout ratio (%)"):
+            if target in selected:
+                if target == "Ngành":
+                    result[target] = table[selected[target]].astype(str)
+                else:
+                    result[target] = table[selected[target]].map(to_number)
+        result = result.dropna(subset=["Mã"]).drop_duplicates(subset=["Mã"])
+        if len(result) >= 100:
+            if "Vốn hóa (tỷ)" in result.columns:
+                result["Vốn hóa (tỷ)"] = result["Vốn hóa (tỷ)"] / 1000.0
+            return result.sort_values("Mã").reset_index(drop=True)
+    raise ValueError("Không nhận diện được các cột Mã, P/E, P/B và tỷ suất cổ tức trên AnalystBro.")
+
+
 def analyze_long_base(symbol, frame):
     """Screen the latest 63-session accumulation base and label recent breakouts."""
     if frame is None or len(frame) < 150:
@@ -413,6 +486,64 @@ else:
         st.plotly_chart(lb_fig, use_container_width=True)
     except Exception as exc:
         st.warning(f"Không thể vẽ biểu đồ: {exc}")
+
+
+st.divider()
+st.header("Value + Dividend")
+st.caption("Bộ lọc độc lập, chỉ dùng dữ liệu định giá HOSE từ AnalystBro; không thay đổi tiêu chí Long Base.")
+try:
+    with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
+        valuation_table = load_analystbro_valuation()
+    st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
+    f1, f2, f3, f4 = st.columns(4)
+    with f1:
+        max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=30.0, value=12.0, step=0.5, key="value_max_pe")
+    with f2:
+        max_pb = st.slider("P/B tối đa", min_value=0.3, max_value=4.0, value=1.5, step=0.1, key="value_max_pb")
+    with f3:
+        min_yield = st.slider("Cổ tức tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
+    with f4:
+        max_payout = st.slider("Payout ratio tối đa (%)", min_value=10.0, max_value=150.0, value=80.0, step=5.0, key="value_max_payout")
+
+    value_screen = valuation_table.copy()
+    value_screen = value_screen[
+        value_screen["P/E"].notna()
+        & (value_screen["P/E"] > 0)
+        & (value_screen["P/E"] <= max_pe)
+        & value_screen["P/B"].notna()
+        & (value_screen["P/B"] > 0)
+        & (value_screen["P/B"] <= max_pb)
+        & value_screen["Tỷ suất cổ tức (%)"].notna()
+        & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
+    ]
+    if "Payout ratio (%)" in value_screen.columns:
+        value_screen = value_screen[
+            value_screen["Payout ratio (%)"].notna()
+            & (value_screen["Payout ratio (%)"] >= 0)
+            & (value_screen["Payout ratio (%)"] <= max_payout)
+        ]
+    value_screen = value_screen.sort_values(
+        ["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]
+    ).reset_index(drop=True)
+    st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
+    display_columns = [
+        col for col in ["Mã", "Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "Tỷ suất cổ tức (%)", "Payout ratio (%)"]
+        if col in value_screen.columns
+    ]
+    if value_screen.empty:
+        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hiện tại. Anh có thể điều chỉnh các thanh lọc phía trên.")
+    else:
+        st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
+        st.download_button(
+            "Tải danh sách Value + Dividend CSV",
+            value_screen.to_csv(index=False).encode("utf-8-sig"),
+            "vns_quant_value_dividend.csv",
+            "text/csv",
+            key="value_dividend_csv"
+        )
+except Exception as exc:
+    st.error(f"Chưa tải/đọc được dữ liệu AnalystBro: {exc}")
+    st.caption("Long Base vẫn hoạt động độc lập; lỗi nguồn định giá không ảnh hưởng bộ lọc này.")
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
