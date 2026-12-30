@@ -555,9 +555,6 @@ try:
         max_pb = st.slider("P/B tối đa", min_value=0.3, max_value=4.0, value=1.5, step=0.1, key="value_max_pb")
     with f3:
         min_yield = st.slider("Cổ tức tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
-    with f4:
-        max_payout = st.slider("Payout ratio tối đa (%)", min_value=10.0, max_value=150.0, value=80.0, step=5.0, key="value_max_payout")
-
     if "Vốn hóa (tỷ)" not in valuation_table.columns:
         raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
 
@@ -576,12 +573,6 @@ try:
         & value_screen["Tỷ suất cổ tức (%)"].notna()
         & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
     ]
-    if "Payout ratio (%)" in value_screen.columns:
-        value_screen = value_screen[
-            value_screen["Payout ratio (%)"].notna()
-            & (value_screen["Payout ratio (%)"] >= 0)
-            & (value_screen["Payout ratio (%)"] <= max_payout)
-        ]
     value_screen = value_screen.sort_values(
         ["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]
     ).reset_index(drop=True)
