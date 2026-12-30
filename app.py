@@ -638,7 +638,16 @@ with tab_value_dividend:
     if value_screen.empty:
         st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/KBS chưa trả đủ dữ liệu.")
     else:
-        st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
+        st.dataframe(
+            value_screen[display_columns].round(2),
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Cổ tức tiền mặt 2024 (%)": st.column_config.NumberColumn(width="small", format="%.2f"),
+                "Cổ tức tiền mặt 2025 (%)": st.column_config.NumberColumn(width="small", format="%.2f"),
+                "Cổ tức tiền mặt 2026 (%)": st.column_config.NumberColumn(width="small", format="%.2f"),
+            }
+        )
         st.download_button(
             "Tải danh sách Value + Dividend CSV",
             value_screen.to_csv(index=False).encode("utf-8-sig"),
