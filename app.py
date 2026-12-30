@@ -595,11 +595,20 @@ with tab_value_dividend:
                 if not valid_yields or max(valid_yields) < min_yield:
                     continue
                 yearly_cash = metrics["yearly_cash"]
+                latest_dividend_year = next(
+                    (year for year in (2026, 2025, 2024) if yearly_cash[year] is not None),
+                    None
+                )
+                latest_yield = (
+                    yearly_yields[latest_dividend_year]
+                    if latest_dividend_year is not None else None
+                )
                 value_records.append({
                     "Mã": symbol, "Giá": current_price,
                     "Cổ tức 2024": (f"{yearly_cash[2024]:,.0f}" if yearly_cash[2024] is not None else "—"),
                     "Cổ tức 2025": (f"{yearly_cash[2025]:,.0f}" if yearly_cash[2025] is not None else "—"),
                     "Cổ tức 2026": (f"{yearly_cash[2026]:,.0f}" if yearly_cash[2026] is not None else "—"),
+                    "Tỷ suất cổ tức (%)": latest_yield,
                     "_Tỷ suất 2024": yearly_yields[2024],
                     "_Tỷ suất 2025": yearly_yields[2025],
                     "_Tỷ suất 2026": yearly_yields[2026],
@@ -640,7 +649,7 @@ with tab_value_dividend:
         else:
             st.caption("Chưa có dữ liệu giá của VNM, PAN hoặc PHR để đối chiếu.")
     display_columns = ["Mã", "Giá", "Cổ tức 2024", "Cổ tức 2025",
-                       "Cổ tức 2026", "P/E", "P/B", "EPS", "Vốn hóa (tỷ)"]
+                       "Cổ tức 2026", "Tỷ suất cổ tức (%)", "P/E", "P/B", "EPS", "Vốn hóa (tỷ)"]
     if value_screen.empty:
         st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/KBS chưa trả đủ dữ liệu.")
     else:
@@ -654,6 +663,7 @@ with tab_value_dividend:
                 "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width="small"),
                 "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width="small"),
                 "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width="small"),
+                "Tỷ suất cổ tức (%)": st.column_config.NumberColumn(label="Tỷ suất cổ tức (%)", width="small", format="%.2f%%"),
                 "P/E": st.column_config.NumberColumn(width="small"),
                 "P/B": st.column_config.NumberColumn(width="small"),
                 "EPS": st.column_config.NumberColumn(width="small"),
