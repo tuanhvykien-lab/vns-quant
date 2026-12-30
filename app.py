@@ -413,7 +413,7 @@ def analyze_long_base(symbol, frame):
     # Average daily traded value over the latest 20 sessions, not a single day.
     turnover = data["Close"] * data["Volume"]
     avg_turnover_20 = float(turnover.tail(20).mean())
-    if avg_turnover_20 < 2_000_000_000:
+    if avg_turnover_20 < 1_000_000_000:
         return None
 
     pe, dividend_yield, eps = load_valuation_metrics(symbol)
@@ -439,7 +439,7 @@ def analyze_long_base(symbol, frame):
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng.")
+st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 1 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -605,7 +605,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
-    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
+    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 1 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
     - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.
     """)
