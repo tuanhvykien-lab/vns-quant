@@ -322,7 +322,9 @@ else:
         ))
         lb_fig.update_layout(
             title=f"{lb_selected} – Nền tích lũy", height=310,
-            xaxis_rangeslider_visible=False, hovermode="x unified"
+            xaxis_rangeslider_visible=False, hovermode="x unified",
+            xaxis=dict(type="date", tickformat="%d/%m", dtick="D7"),
+            hoverlabel=dict(namelength=-1)
         )
         st.plotly_chart(lb_fig, use_container_width=True)
     except Exception as exc:
