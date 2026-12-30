@@ -418,7 +418,7 @@ with tab_value_dividend:
         st.error("Không tải được danh sách cổ phiếu có lịch sử cổ tức từ KBS; không chạy bộ lọc để tránh trả kết quả sai.")
     elif not value_items:
         st.warning("Danh sách cổ tức đã tải được nhưng không khớp với dữ liệu giá hiện có.")
-    value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ Deepsfinance…")
+    value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ KBS…")
     with ThreadPoolExecutor(max_workers=6) as pool:
         data_futures = {
             pool.submit(load_kbs_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
@@ -463,7 +463,7 @@ with tab_value_dividend:
                 })
             except Exception:
                 pass
-            value_progress.progress(done / max(len(data_futures), 1), text=f"Đang xử lý Deepsfinance… {done}/{len(data_futures)} mã")
+            value_progress.progress(done / max(len(data_futures), 1), text=f"Đang xử lý KBS… {done}/{len(data_futures)} mã")
     value_progress.empty()
 
     value_screen = pd.DataFrame(value_records)
@@ -531,5 +531,5 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do KBS cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
-    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ Deepsfinance; vốn hóa tính từ số cổ phiếu lưu hành KBS × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai Deepsfinance; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ KBS; vốn hóa tính từ số cổ phiếu lưu hành KBS × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai KBS; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
     """)
