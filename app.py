@@ -582,7 +582,7 @@ with tab_value_dividend:
         value_screen = valuation_table.copy()
         value_screen = value_screen[
             value_screen["Vốn hóa (tỷ)"].notna()
-            & (value_screen["Vốn hóa (tỷ)"] > 1000)
+            & (value_screen["Vốn hóa (tỷ)"] > 500)
             & value_screen["P/E"].notna()
             & (value_screen["P/E"] > 0)
             & (value_screen["P/E"] <= max_pe)
