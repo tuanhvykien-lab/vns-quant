@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 import requests
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_autorefresh import st_autorefresh
 
@@ -176,6 +177,68 @@ def load_prices(symbols):
     return frames, sorted(set(failed)), stats
 
 
+@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+def load_valuation_metrics(symbol):
+    """Load latest P/E and dividend yield from KBS financial ratios; never affects screening."""
+    try:
+        params = {
+            "type": "CSTC", "termtype": 2, "termType": 2, "code": symbol,
+            "page": 1, "pageSize": 4, "unit": 1000000000, "languageid": 1,
+        }
+        response = requests.get(
+            KBS_BASE + "/stock/finance-info/" + symbol,
+            params=params, headers=KBS_HEADERS, timeout=15
+        )
+        response.raise_for_status()
+        payload = response.json()
+        content = payload.get("Content", payload.get("content", {})) if isinstance(payload, dict) else {}
+        rows = []
+
+        def collect(node):
+            if isinstance(node, dict):
+                if any(key in node for key in ("Name", "NameEn", "name", "nameEn")):
+                    rows.append(node)
+                for value in node.values():
+                    if isinstance(value, (dict, list)):
+                        collect(value)
+            elif isinstance(node, list):
+                for item in node:
+                    collect(item)
+        collect(content)
+
+        def number(value):
+            if value is None or value == "":
+                return None
+            try:
+                result = float(str(value).strip().replace(",", ""))
+                return result if np.isfinite(result) else None
+            except (TypeError, ValueError):
+                return None
+
+        pe = dividend_yield = None
+        for row in rows:
+            label = str(row.get("Name", row.get("name", ""))).strip()
+            label_en = str(row.get("NameEn", row.get("nameEn", ""))).strip()
+            normalized = unicodedata.normalize("NFKD", (label + " " + label_en).lower())
+            normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+            compact = normalized.replace(" ", "").replace("_", "")
+            value = next((v for i in range(1, 5)
+                          if (v := number(row.get(f"Value{i}"))) is not None), None)
+            if value is None:
+                continue
+            if pe is None and ("p/e" in compact or "price/earnings" in compact or "pe ratio" in normalized):
+                pe = value
+            if dividend_yield is None and (
+                "tysuatcotuc" in compact or "dividendyield" in compact or
+                "dividend yield" in normalized or
+                ("co tuc" in normalized and ("yield" in normalized or "ty suat" in normalized))
+            ):
+                dividend_yield = value
+        return pe, dividend_yield
+    except Exception:
+        return None, None
+
+
 def analyze_long_base(symbol, frame):
     """Screen the latest 63-session accumulation base and label recent breakouts."""
     if frame is None or len(frame) < 150:
@@ -227,8 +290,11 @@ def analyze_long_base(symbol, frame):
     if avg_turnover_20 < 2_000_000_000:
         return None
 
+    pe, dividend_yield = load_valuation_metrics(symbol)
     return {
         "Mã": symbol,
+        "P/E": pe,
+        "Tỷ suất cổ tức (%)": dividend_yield,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
         "MA50 hiện tại": float(ma50.iloc[-1]),
@@ -432,7 +498,7 @@ with tab_long_base:
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
-            "Mã", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
+            "Mã", "P/E", "Tỷ suất cổ tức (%)", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
             "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
             "GTGD TB20 (tỷ)", "Breakout 5 phiên"
         ]].round(2), use_container_width=True, hide_index=True)
