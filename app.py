@@ -640,7 +640,7 @@ with tab_value_dividend:
         else:
             st.caption("Chưa có dữ liệu giá của VNM, PAN hoặc PHR để đối chiếu.")
     display_columns = ["Mã", "Giá", "Cổ tức 2024", "Cổ tức 2025",
-                       "Cổ tức 2026", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
+                       "Cổ tức 2026", "P/E", "P/B", "EPS", "Vốn hóa (tỷ)"]
     if value_screen.empty:
         st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/KBS chưa trả đủ dữ liệu.")
     else:
