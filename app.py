@@ -184,7 +184,7 @@ def load_valuation_metrics(symbol):
     try:
         params = {
             "type": "CSTC", "termtype": 2, "termType": 2, "code": symbol,
-            "page": 1, "pageSize": 4, "unit": 1000000000, "languageid": 1,
+            "page": 1, "pageSize": 100, "unit": 1000000000, "languageid": 1,
         }
         response = requests.get(
             KBS_BASE + "/stock/finance-info/" + symbol,
@@ -238,7 +238,7 @@ def load_valuation_metrics(symbol):
             if eps is None and (
                 compact == "eps" or "earningspershare" in compact or
                 "earningpershare" in compact or "thunhaptrenmoicophieu" in compact or
-                "laico ban tren co phieu" in compact
+                "laicobantrencophieu" in compact or "earnings per share" in normalized
             ):
                 eps = value
         return pe, dividend_yield, eps
@@ -311,6 +311,8 @@ def load_analystbro_valuation():
                     result[target] = table[selected[target]].astype(str)
                 else:
                     result[target] = table[selected[target]].map(to_number)
+        if "EPS" not in result.columns and "Giá" in result.columns and "P/E" in result.columns:
+            result["EPS"] = np.where(result["P/E"] > 0, result["Giá"] / result["P/E"], np.nan)
         result = result.dropna(subset=["Mã"]).drop_duplicates(subset=["Mã"])
         if len(result) >= 100:
             if "Vốn hóa (tỷ)" in result.columns:
@@ -374,7 +376,7 @@ def analyze_long_base(symbol, frame):
     return {
         "Mã": symbol,
         "P/E": pe,
-        "EPS": eps,
+        "EPS": (eps if eps is not None else (float(close.iloc[-1]) / pe if pe is not None and pe > 0 else None)),
         "Tỷ suất cổ tức": (
             f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
             if dividend_yield is not None else ""
