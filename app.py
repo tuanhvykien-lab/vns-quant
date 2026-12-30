@@ -319,7 +319,7 @@ else:
             x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50"
         ))
         lb_fig.update_layout(
-            title=f"{lb_selected} – Nền tích lũy", height=620,
+            title=f"{lb_selected} – Nền tích lũy", height=310,
             xaxis_rangeslider_visible=False, hovermode="x unified"
         )
         st.plotly_chart(lb_fig, use_container_width=True)
