@@ -313,7 +313,9 @@ else:
         lb_fig = go.Figure()
         lb_fig.add_trace(go.Candlestick(
             x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
-            low=lb_frame["Low"], close=lb_frame["Close"], name="Giá"
+            low=lb_frame["Low"], close=lb_frame["Close"], name="Giá",
+            increasing_line_width=0.5, decreasing_line_width=0.5,
+            whiskerwidth=0.3
         ))
         lb_fig.add_trace(go.Scatter(
             x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50"
