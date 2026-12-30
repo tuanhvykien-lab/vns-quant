@@ -5,7 +5,6 @@ import streamlit as st
 import requests
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="VNS Quant – Long Base", page_icon="📈", layout="wide")
 
@@ -25,28 +24,80 @@ def _kbs_json(url, params=None):
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    """Load listed stocks from KBS public stock master."""
+    """Load listed stocks from KBS exchange-group endpoints; no non-KBS/sample fallback."""
     boards = ("HOSE", "HNX", "UPCOM")
-    try:
-        payload = _kbs_json(KBS_BASE + "/stock/search/data")
-        data = payload.get("data", payload) if isinstance(payload, dict) else payload
-        grouped = {b: set() for b in boards}
-        for row in data if isinstance(data, list) else []:
-            if not isinstance(row, dict):
-                continue
-            if str(row.get("type", "stock")).lower() not in ("stock", "equity", "1"):
-                continue
-            symbol = str(row.get("symbol", row.get("sb", ""))).strip().upper()
-            board = str(row.get("exchange", row.get("organ_name", row.get("EX", "")))).strip().upper()
-            board = {"HSX": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM", "UP CO M": "UPCOM"}.get(board, board)
-            if len(symbol) == 3 and symbol.isalpha() and board in grouped:
-                grouped[board].add(symbol)
-        symbols = sorted(set().union(*grouped.values()))
-        if not symbols:
-            return [], {b: 0 for b in boards}, "KBS trả về danh sách rỗng/không đúng định dạng"
-        return symbols, {b: len(v) for b, v in grouped.items()}, "KBS public stock master"
-    except Exception as exc:
-        return [], {b: 0 for b in boards}, "KBS lỗi: " + type(exc).__name__ + ": " + str(exc)
+    grouped = {b: set() for b in boards}
+    errors = []
+
+    def extract_symbols(payload, board):
+        found = set()
+        # KBS /index/{exchange}/stocks is documented to return a string array.
+        # Also accept common wrapped/list-of-dict response shapes.
+        def walk(obj):
+            if isinstance(obj, list):
+                for item in obj:
+                    if isinstance(item, str):
+                        symbol = item.strip().upper()
+                        if len(symbol) == 3 and symbol.isalpha():
+                            found.add(symbol)
+                    elif isinstance(item, dict):
+                        row = {str(k).lower(): v for k, v in item.items()}
+                        symbol = str(
+                            row.get("symbol", row.get("sb", row.get("code", row.get("stockcode", ""))))
+                        ).strip().upper()
+                        exchange = str(
+                            row.get("exchange", row.get("ex", row.get("organ_name", board)))
+                        ).strip().upper()
+                        exchange = {"HSX": "HOSE", "HOSE": "HOSE", "HNX": "HNX",
+                                    "UPCOM": "UPCOM", "UP CO M": "UPCOM"}.get(exchange, exchange)
+                        if len(symbol) == 3 and symbol.isalpha() and exchange == board:
+                            kind = str(row.get("type", "stock")).strip().lower()
+                            if kind in ("", "stock", "equity", "1"):
+                                found.add(symbol)
+                        else:
+                            walk(list(item.values()))
+                return
+            if isinstance(obj, dict):
+                # Prefer known wrappers, but recurse through other nested containers too.
+                for value in obj.values():
+                    if isinstance(value, (list, dict)):
+                        walk(value)
+        walk(payload)
+        return found
+
+    # First query each exchange's own KBS list endpoint. If an exchange endpoint
+    # fails/returns no symbols, retry using KBS's all-symbols endpoint and filter by exchange.
+    for board in boards:
+        try:
+            payload = _kbs_json(f"{KBS_BASE}/index/{board}/stocks")
+            grouped[board] = extract_symbols(payload, board)
+        except Exception as exc:
+            errors.append(f"{board}: {type(exc).__name__}: {exc}")
+
+    if not any(grouped.values()):
+        try:
+            payload = _kbs_json(KBS_BASE + "/stock/search/data")
+            rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                item = {str(k).lower(): v for k, v in row.items()}
+                symbol = str(item.get("symbol", item.get("sb", item.get("code", "")))).strip().upper()
+                board = str(item.get("exchange", item.get("ex", item.get("organ_name", "")))).strip().upper()
+                board = {"HSX": "HOSE", "HOSE": "HOSE", "HNX": "HNX",
+                         "UPCOM": "UPCOM", "UP CO M": "UPCOM"}.get(board, board)
+                kind = str(item.get("type", "stock")).strip().lower()
+                if len(symbol) == 3 and symbol.isalpha() and board in grouped and kind in ("", "stock", "equity", "1"):
+                    grouped[board].add(symbol)
+        except Exception as exc:
+            errors.append(f"stock/search/data: {type(exc).__name__}: {exc}")
+
+    symbols = sorted(set().union(*grouped.values()))
+    counts = {b: len(grouped[b]) for b in boards}
+    if not symbols:
+        detail = " | ".join(errors) if errors else "KBS trả về danh sách rỗng hoặc không đúng định dạng"
+        return [], counts, "KBS lỗi: " + detail
+    return symbols, counts, "KBS public exchange lists"
 
 @st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
 def load_prices(symbols):
@@ -295,11 +346,7 @@ st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá tr
 
 with st.sidebar:
     st.header("Cài đặt")
-    auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
-    st.caption("Danh sách mã, giá lịch sử và vốn hóa lấy từ KBS công khai; không sử dụng Yahoo Finance hay nguồn dự phòng.")
-
-if auto_refresh:
-    st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
+    st.caption("Danh sách mã, giá lịch sử và vốn hóa lấy từ KBS công khai; không sử dụng Yahoo Finance hay nguồn dự phòng. Dữ liệu được làm mới khi tải lại trang và theo thời hạn cache.")
 
 UNIVERSE, universe_counts, universe_source = load_market_universe()
 if not UNIVERSE:
