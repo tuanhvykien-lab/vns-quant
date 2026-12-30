@@ -3,264 +3,203 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import requests
-import unicodedata
 import re
-from io import StringIO
-from lxml import html as lxml_html
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="VNS Quant – Long Base", page_icon="📈", layout="wide")
 
-VIETCAP_BASE = "https://trading.vietcap.com.vn/api"
-VIETCAP_HEADERS = {"User-Agent":"Mozilla/5.0","Accept":"application/json, text/plain, */*","Accept-Language":"vi-VN,vi;q=0.9,en;q=0.8","Content-Type":"application/json","Referer":"https://trading.vietcap.com.vn/","Origin":"https://trading.vietcap.com.vn"}
+KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
+KBS_HEADERS = {
+    "User-Agent": "Mozilla/5.0",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
+    "x-lang": "vi",
+    "Content-Type": "application/json",
+}
+
+def _kbs_json(url, params=None):
+    response = requests.get(url, params=params, headers=KBS_HEADERS, timeout=25)
+    response.raise_for_status()
+    return response.json()
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    """Load Vietcap listed stocks and split by exchange."""
+    """Load listed stocks from KBS public stock master."""
     boards = ("HOSE", "HNX", "UPCOM")
     try:
-        r = requests.get(VIETCAP_BASE + "/price/symbols/getAll", headers=VIETCAP_HEADERS, timeout=25)
-        r.raise_for_status()
-        data = r.json()
-        if isinstance(data, dict):
-            data = data.get("data", data.get("symbols", []))
+        payload = _kbs_json(KBS_BASE + "/stock/search/data")
+        data = payload.get("data", payload) if isinstance(payload, dict) else payload
         grouped = {b: set() for b in boards}
         for row in data if isinstance(data, list) else []:
-            if not isinstance(row, dict) or str(row.get("type", "STOCK")).upper() != "STOCK":
+            if not isinstance(row, dict):
                 continue
-            symbol = str(row.get("symbol", "")).strip().upper()
-            board = str(row.get("board", row.get("exchange", row.get("organName", "")))).strip().upper()
-            board = {"HSX": "HOSE", "HOSE": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM"}.get(board, board)
+            if str(row.get("type", "stock")).lower() not in ("stock", "equity", "1"):
+                continue
+            symbol = str(row.get("symbol", row.get("sb", ""))).strip().upper()
+            board = str(row.get("exchange", row.get("organ_name", row.get("EX", "")))).strip().upper()
+            board = {"HSX": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM", "UP CO M": "UPCOM"}.get(board, board)
             if len(symbol) == 3 and symbol.isalpha() and board in grouped:
                 grouped[board].add(symbol)
         symbols = sorted(set().union(*grouped.values()))
         if not symbols:
-            return [], {b: 0 for b in boards}, "Vietcap trả về danh sách rỗng/không đúng định dạng"
-        return symbols, {b: len(v) for b, v in grouped.items()}, "Vietcap public stock master"
+            return [], {b: 0 for b in boards}, "KBS trả về danh sách rỗng/không đúng định dạng"
+        return symbols, {b: len(v) for b, v in grouped.items()}, "KBS public stock master"
     except Exception as exc:
-        return [], {b: 0 for b in boards}, "Vietcap lỗi: " + type(exc).__name__ + ": " + str(exc)
-
+        return [], {b: 0 for b in boards}, "KBS lỗi: " + type(exc).__name__ + ": " + str(exc)
 
 @st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
 def load_prices(symbols):
-    """Load daily OHLCV from Vietcap public chart API only."""
+    """Load daily OHLCV exclusively from KBS public history API."""
     frames, failed = {}, []
-    stats = {"vietcap": 0}
+    stats = {"kbs": 0}
     end_date = pd.Timestamp.now().normalize()
-    start_date = end_date - pd.Timedelta(days=420)
-    to_ts = int((end_date + pd.Timedelta(days=1)).timestamp())
+    start_date = end_date - pd.Timedelta(days=450)
+    sdate, edate = start_date.strftime("%d-%m-%Y"), end_date.strftime("%d-%m-%Y")
 
-    def fetch_vietcap(symbol):
+    def fetch_kbs(symbol):
         try:
-            body = {"timeFrame":"ONE_DAY","symbols":[symbol],"to":to_ts,"countBack":300}
-            r = requests.post(VIETCAP_BASE + "/chart/OHLCChart/gap-chart", json=body, headers=VIETCAP_HEADERS, timeout=25)
-            r.raise_for_status()
-            data = r.json()
-            if isinstance(data, dict):
-                data = data.get("data", data.get("result", []))
-            if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+            payload = _kbs_json(f"{KBS_BASE}/stocks/{symbol}/data_day", {"sdate": sdate, "edate": edate})
+            rows = payload.get("data_day", []) if isinstance(payload, dict) else []
+            if not rows:
+                rows = payload.get("data", []) if isinstance(payload, dict) else []
+            if not isinstance(rows, list) or len(rows) < 150:
                 return None
-            q = data[0]
-            keys = ("t","o","h","l","c","v")
-            if not all(k in q for k in keys):
+            df = pd.DataFrame(rows)
+            required_map = {"t": "Date", "o": "Open", "h": "High", "l": "Low", "c": "Close", "v": "Volume"}
+            if not set(required_map).issubset(df.columns):
                 return None
-            n = min(len(q[k]) for k in keys)
-            if n < 150:
-                return None
-            df = pd.DataFrame({"Date":pd.to_datetime(q["t"][:n],unit="s",errors="coerce"),"Open":q["o"][:n],"High":q["h"][:n],"Low":q["l"][:n],"Close":q["c"][:n],"Volume":q["v"][:n]})
+            df = df.rename(columns=required_map)
+            df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
             df = df.dropna(subset=["Date"]).set_index("Date").sort_index()
-            for col in ("Open","High","Low","Close","Volume"):
-                df[col] = pd.to_numeric(df[col],errors="coerce")
-            df = df[["Open","High","Low","Close","Volume"]].dropna(subset=["Close"])
-            df = df[df["Volume"].fillna(0)>0]
-            if not df.empty and df["Close"].median()<1000:
-                df[["Open","High","Low","Close"]] *= 1000
-            df = df.loc[df.index>=start_date]
-            return df if len(df)>=150 else None
+            for col in ("Open", "High", "Low", "Close", "Volume"):
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+            df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+            df = df[df["Volume"].fillna(0) > 0]
+            # KBS normally returns actual VND with decimals; normalize legacy integer-thousand format only.
+            raw_close = pd.to_numeric(pd.Series(rows and [x.get("c") for x in rows[:20]] or []), errors="coerce").dropna()
+            if len(raw_close) and (raw_close % 1 == 0).all() and raw_close.median() < 1000:
+                df[["Open", "High", "Low", "Close"]] *= 1000
+            df = df.loc[df.index >= start_date]
+            return df if len(df) >= 150 else None
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(fetch_vietcap,x):x for x in symbols}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        futures = {pool.submit(fetch_kbs, symbol): symbol for symbol in symbols}
         for future in as_completed(futures):
-            symbol=futures[future]
-            try: frame=future.result()
-            except Exception: frame=None
+            symbol = futures[future]
+            try:
+                frame = future.result()
+            except Exception:
+                frame = None
             if frame is not None and not frame.empty:
-                frames[symbol]=frame.tail(260).copy()
-                stats["vietcap"]+=1
+                frames[symbol] = frame.tail(260).copy()
+                stats["kbs"] += 1
             else:
                 failed.append(symbol)
     return frames, sorted(set(failed)), stats
 
-
 @st.cache_data(ttl=6 * 60 * 60, max_entries=500, show_spinner=False)
-def load_vietcap_market_cap(symbol, current_price):
-    """Estimate market cap using Vietcap shares outstanding and latest price."""
-    query = "query CompanyCap($ticker: String!) { CompanyListingInfo(ticker: $ticker) { issueShare financialRatio { issueShare } } }"
+def load_kbs_market_cap(symbol, current_price):
+    """Estimate market cap from KBS profile outstanding shares and current price."""
     try:
-        r = requests.post("https://trading.vietcap.com.vn/data-mt/graphql", json={"query":query,"variables":{"ticker":symbol}}, headers=VIETCAP_HEADERS, timeout=20)
-        r.raise_for_status()
-        payload = r.json()
-        if payload.get("errors"):
+        payload = _kbs_json(f"{KBS_BASE}/stockinfo/profile/{symbol}", {"l": 1})
+        if not isinstance(payload, dict):
             return None
-        company = payload.get("data",{}).get("CompanyListingInfo")
-        if isinstance(company,list):
-            company = company[0] if company else None
-        if not isinstance(company,dict):
-            return None
-        shares = company.get("issueShare")
-        if shares in (None,"",0):
-            ratios = company.get("financialRatio") or []
-            if isinstance(ratios,list) and ratios:
-                shares = ratios[0].get("issueShare")
-        shares = float(str(shares).replace(",","")) if shares not in (None,"") else None
+        shares = payload.get("KLCPLH", payload.get("outstanding_shares", payload.get("listedVolume")))
+        shares = float(str(shares).replace(",", "")) if shares not in (None, "") else None
         if shares is None or shares <= 0 or current_price is None or current_price <= 0:
             return None
-        return float(current_price) * shares / 1000000000
+        return float(current_price) * shares / 1_000_000_000
     except Exception:
         return None
 
-
-@st.cache_data(ttl=12 * 60 * 60, max_entries=1, show_spinner=False)
-def load_deepsfinance_dividend_symbols():
-    """Load the public Deepsfinance cash-dividend coverage list (no account/API key)."""
-    url = "https://deepsfinance.com/lich-su-co-tuc"
-    try:
-        response = requests.get(
-            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "vi,en;q=0.9"},
-            timeout=25
-        )
-        response.raise_for_status()
-        tree = lxml_html.fromstring(response.content)
-        symbols = set()
-        for href in tree.xpath("//a/@href"):
-            match = re.search(r"/(?:en/)?company/([A-Z0-9]{3})(?:[/?#]|$)", str(href), re.I)
-            if match:
-                symbols.add(match.group(1).upper())
-        if not symbols:
-            for table in pd.read_html(StringIO(response.text)):
-                for column in table.columns:
-                    for value in table[column].astype(str):
-                        match = re.match(r"\s*([A-Z0-9]{3})\b", value.upper())
-                        if match:
-                            symbols.add(match.group(1))
-        return sorted(symbols)
-    except Exception:
-        return []
-
+def _flatten_kbs_rows(payload):
+    if isinstance(payload, dict):
+        for key in ("data", "items", "events", "result"):
+            if key in payload and isinstance(payload[key], (list, dict)):
+                return _flatten_kbs_rows(payload[key])
+        return [payload]
+    if isinstance(payload, list):
+        out = []
+        for item in payload:
+            out.extend(_flatten_kbs_rows(item))
+        return out
+    return []
 
 @st.cache_data(ttl=6 * 60 * 60, max_entries=250, show_spinner=False)
-def load_deepsfinance_value_data(symbol, current_price):
-    """Read TTM valuation and cash-dividend events from Deepsfinance's public company page."""
+def load_kbs_value_data(symbol, current_price):
+    """Read valuation ratios and cash-dividend events from KBS public endpoints."""
     result = {
         "pe": None, "eps": None, "pb": None,
         "yearly_cash": {2024: None, 2025: None, 2026: None},
-        "yearly_yields": {2024: None, 2025: None, 2026: None}
+        "yearly_yields": {2024: None, 2025: None, 2026: None},
     }
     try:
-        url = f"https://deepsfinance.com/en/company/{symbol.upper()}"
-        response = requests.get(
-            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en,vi;q=0.9"},
-            timeout=20
+        ratio_payload = _kbs_json(
+            f"{KBS_BASE}/stock/finance-info/{symbol}",
+            {"type": "CSTC", "termtype": 2, "termType": 2, "code": symbol,
+             "page": 1, "pageSize": 4, "unit": 1, "languageid": 1}
         )
-        response.raise_for_status()
-        tree = lxml_html.fromstring(response.content)
-        page_text = re.sub(r"\s+", " ", tree.text_content()).strip()
-
-        def decimal_match(pattern, integer=False):
-            match = re.search(pattern, page_text, flags=re.I)
-            if not match:
-                return None
-            raw = match.group(1).replace(",", "") if integer else match.group(1).replace(",", ".")
+        ratio_rows = _flatten_kbs_rows(ratio_payload)
+        for row in ratio_rows:
+            if not isinstance(row, dict):
+                continue
+            name = " ".join(str(row.get(k, "")) for k in ("Name", "NameEn", "name", "nameEn", "ReportComponentName"))
+            norm = name.lower().replace(" ", "").replace("_", "")
+            value = row.get("Value1", row.get("value1", row.get("value")))
             try:
-                value = float(raw)
-                return value if np.isfinite(value) else None
+                value = float(str(value).replace(",", "")) if value not in (None, "") else None
             except (TypeError, ValueError):
-                return None
-
-        result["pe"] = decimal_match(r"\bP/E\s*([0-9]+(?:[.,][0-9]+)?)\s*x")
-        result["pb"] = decimal_match(r"\bP/B\s*([0-9]+(?:[.,][0-9]+)?)\s*x")
-        result["eps"] = decimal_match(r"EPS\s*\(TTM\)\s*([\d,]+)\s*VND", integer=True)
-
-        cash_events, stock_events = [], []
-        try:
-            tables = pd.read_html(StringIO(response.text))
-        except Exception:
-            tables = []
-        for table in tables:
-            columns = {str(column).strip().lower(): column for column in table.columns}
-            ex_col = next((original for lower, original in columns.items() if "ex-date" in lower), None)
-            div_col = next((original for lower, original in columns.items() if "dividend" in lower), None)
-            paid_col = next((original for lower, original in columns.items() if "paid" in lower), None)
-            if ex_col is None or div_col is None:
+                value = None
+            if value is None:
                 continue
-            for _, row in table.iterrows():
-                event_date = pd.to_datetime(str(row.get(ex_col, "")), errors="coerce")
-                if pd.isna(event_date) or event_date.normalize() > pd.Timestamp.now().normalize():
-                    continue
-                description = str(row.get(div_col, ""))
-                cash_match = re.search(r"VND\s*([\d,]+)\s*/\s*share\s*Cash", description, re.I)
-                stock_match = re.search(
-                    r"([\d.,]+)\s*%\s*(?:Bonus shares|Stock dividend)", description, re.I
-                )
-                if cash_match:
-                    paid_date = pd.to_datetime(str(row.get(paid_col, "")), errors="coerce") if paid_col else pd.NaT
-                    # Count only cash dividends already paid; upcoming/unpaid distributions are excluded.
-                    if pd.notna(paid_date) and paid_date.normalize() <= pd.Timestamp.now().normalize():
-                        cash_events.append((event_date.normalize(), float(cash_match.group(1).replace(",", ""))))
-                if stock_match:
-                    try:
-                        stock_events.append((event_date.normalize(), float(stock_match.group(1).replace(",", "."))))
-                    except ValueError:
-                        pass
+            if result["pe"] is None and ("p/e" in norm or "price/earnings" in norm or "pe(" in norm):
+                result["pe"] = value
+            elif result["pb"] is None and ("p/b" in norm or "price/book" in norm):
+                result["pb"] = value
+            elif result["eps"] is None and ("eps" in norm or "earningpershare" in norm or "lãicơbảntrêncổphiếu" in norm):
+                result["eps"] = value
 
-        # Fallback for pages where the dividend table is rendered without standard table markup.
-        if not cash_events and not stock_events:
-            row_pattern = re.compile(
-                r"((?:20\d{2}-\d{2}-\d{2}|[A-Za-z]{3,9}\s+\d{1,2},\s*20\d{2}))"
-                r"\s*(?:\(upcoming\))?\s*\|\s*([^|]+)",
-                re.I
-            )
-            for event in row_pattern.finditer(page_text):
-                event_date = pd.to_datetime(event.group(1), errors="coerce")
-                if pd.isna(event_date) or event_date.normalize() > pd.Timestamp.now().normalize():
-                    continue
-                description = event.group(2)
-                cash_match = re.search(r"VND\s*([\d,]+)\s*/\s*share\s*Cash", description, re.I)
-                stock_match = re.search(
-                    r"([\d.,]+)\s*%\s*(?:Bonus shares|Stock dividend)", description, re.I
-                )
-                if cash_match:
-                    cash_events.append((event_date.normalize(), float(cash_match.group(1).replace(",", ""))))
-                if stock_match:
-                    try:
-                        stock_events.append((event_date.normalize(), float(stock_match.group(1).replace(",", "."))))
-                    except ValueError:
-                        pass
-
+        event_payload = _kbs_json(
+            f"{KBS_BASE}/stockinfo/event/{symbol}",
+            {"l": 1, "p": 1, "s": 100, "eID": 2}
+        )
+        events = _flatten_kbs_rows(event_payload)
         totals = {2024: 0.0, 2025: 0.0, 2026: 0.0}
-        for cash_date, cash_per_share in cash_events:
-            year = int(cash_date.year)
-            if year not in totals:
+        for event in events:
+            if not isinstance(event, dict):
                 continue
-            # Convert older-share dividend amounts to today's share count after later bonus/stock issues.
-            adjustment = 1.0
-            for stock_date, ratio_percent in stock_events:
-                if stock_date >= cash_date and ratio_percent > 0:
-                    adjustment *= 1.0 + ratio_percent / 100.0
-            totals[year] += cash_per_share / adjustment
-
-        for year, cash_per_share in totals.items():
-            if cash_per_share > 0:
-                result["yearly_cash"][year] = cash_per_share
+            text_blob = " ".join(str(v) for v in event.values() if isinstance(v, (str, int, float)))
+            date_value = next((event.get(k) for k in ("ExDate", "exDate", "EventDate", "eventDate", "Date", "date", "AD") if event.get(k)), None)
+            event_date = pd.to_datetime(date_value, errors="coerce", dayfirst=True)
+            if pd.isna(event_date) or event_date.normalize() > pd.Timestamp.now().normalize() or event_date.year not in totals:
+                continue
+            low = text_blob.lower()
+            if not any(word in low for word in ("tiền", "cash", "đồng/cp", "vnd/cp", "cổ tức")):
+                continue
+            # Accept explicit cash amount per share or percentage of par value (10% = 1,000 VND/share).
+            amount_match = re.search(r"([\d.,]+)\s*(?:đồng|vnd)\s*/?\s*(?:cổ phiếu|cp|share)", text_blob, re.I)
+            percent_match = re.search(r"([\d.,]+)\s*%", text_blob)
+            amount = None
+            if amount_match:
+                amount = float(amount_match.group(1).replace(",", "").replace(".", ""))
+            elif percent_match and any(word in low for word in ("tiền", "cash")):
+                amount = float(percent_match.group(1).replace(",", ".")) * 100
+            if amount and amount > 0:
+                paid_value = next((event.get(k) for k in ("PaymentDate", "paymentDate", "PaidDate", "paidDate") if event.get(k)), None)
+                paid_date = pd.to_datetime(paid_value, errors="coerce", dayfirst=True) if paid_value else pd.NaT
+                if pd.notna(paid_date) and paid_date.normalize() <= pd.Timestamp.now().normalize():
+                    totals[int(event_date.year)] += amount
+        for year, cash in totals.items():
+            if cash > 0:
+                result["yearly_cash"][year] = cash
                 if current_price and current_price > 0:
-                    result["yearly_yields"][year] = cash_per_share / float(current_price) * 100.0
+                    result["yearly_yields"][year] = cash / float(current_price) * 100
     except Exception:
         pass
     return result
-
 
 def analyze_long_base(symbol, frame):
     """Screen the latest 63-session accumulation base and label recent breakouts."""
@@ -328,7 +267,7 @@ def analyze_long_base(symbol, frame):
     if avg_turnover_20 < 2_000_000_000:
         return None
 
-    market_cap = load_vietcap_market_cap(symbol, current_price)
+    market_cap = load_kbs_market_cap(symbol, current_price)
     if market_cap is None or market_cap <= 500:
         return None
 
@@ -357,14 +296,14 @@ st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá tr
 with st.sidebar:
     st.header("Cài đặt")
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
-    st.caption("Dữ liệu giá lấy độc quyền từ Vietcap công khai trong 1 năm gần nhất; không sử dụng nguồn dự phòng khác.")
+    st.caption("Danh sách mã, giá lịch sử và vốn hóa lấy từ KBS công khai; không sử dụng Yahoo Finance hay nguồn dự phòng.")
 
 if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
 
 UNIVERSE, universe_counts, universe_source = load_market_universe()
 if not UNIVERSE:
-    st.error("Không lấy được danh sách mã từ Vietcap. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
+    st.error("Không lấy được danh sách mã từ KBS. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
     st.stop()
 
 with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã trên HOSE, HNX và UPCoM…", expanded=False) as status:
@@ -375,7 +314,7 @@ latest_dates = [frame.index.max() for frame in price_map.values() if frame is no
 latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
     f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
-    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • Vietcap: {price_stats['vietcap']} • "
+    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
     f"Ngày dữ liệu mới nhất: {latest_date:%d/%m/%Y}" if pd.notna(latest_date) else
     f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • Vietcap: {price_stats['vietcap']} • Chưa có ngày dữ liệu"
 )
@@ -465,7 +404,7 @@ with tab_long_base:
 
 with tab_value_dividend:
     st.header("Value + Dividend")
-    st.caption("Nguồn: Deepsfinance (P/E, P/B, EPS và lịch sử cổ tức tiền mặt); vốn hóa tính từ giá hiện tại × số cổ phiếu lưu hành Vietcap. Deepsfinance công bố phạm vi HOSE và UPCoM; HNX chưa có độ phủ được xác nhận. Tỷ suất từng năm tính theo ngày giao dịch không hưởng quyền, đã quy đổi cổ tức về số cổ phiếu hiện tại. Nguồn: https://deepsfinance.com/en/nguon-du-lieu")
+    st.caption("Nguồn dữ liệu: KBS công khai (giá, danh sách mã, vốn hóa, chỉ số tài chính và sự kiện cổ tức).")
     f1, f2 = st.columns(2)
     with f1:
         max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
@@ -473,7 +412,7 @@ with tab_value_dividend:
         min_yield = st.slider("Tỷ suất cổ tức tối thiểu trong ít nhất một năm (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
 
     value_records = []
-    dividend_symbols = set(load_deepsfinance_dividend_symbols())
+    dividend_symbols = set(load_market_universe()[0])
     value_items = [(symbol, frame) for symbol, frame in price_map.items() if symbol in dividend_symbols and frame is not None and not frame.empty]
     if not dividend_symbols:
         st.error("Không tải được danh sách cổ phiếu có lịch sử cổ tức từ Deepsfinance; không chạy bộ lọc để tránh trả kết quả sai.")
@@ -482,7 +421,7 @@ with tab_value_dividend:
     value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ Deepsfinance…")
     with ThreadPoolExecutor(max_workers=6) as pool:
         data_futures = {
-            pool.submit(load_deepsfinance_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
+            pool.submit(load_kbs_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
             for symbol, frame in value_items
         }
         for done, future in enumerate(as_completed(data_futures), start=1):
@@ -490,7 +429,7 @@ with tab_value_dividend:
             try:
                 metrics = future.result()
                 current_price = float(frame["Close"].iloc[-1])
-                cap = load_vietcap_market_cap(symbol, current_price)
+                cap = load_kbs_market_cap(symbol, current_price)
                 pe, eps, pb = metrics["pe"], metrics["eps"], metrics["pb"]
                 yearly_yields = metrics["yearly_yields"]
                 if cap is None or cap <= 500:
@@ -536,7 +475,7 @@ with tab_value_dividend:
             ["_Cổ tức cao nhất", "P/E"], ascending=[False, True]
         ).drop(columns=["_Cổ tức cao nhất"]).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
-    with st.expander("Kiểm tra nguồn dữ liệu mẫu: VNM, PAN, PHR"):
+    with st.expander("Kiểm tra dữ liệu KBS mẫu: VNM, PAN, PHR"):
         sample_rows = []
         for sample_symbol in ("VNM", "PAN", "PHR"):
             sample_frame = price_map.get(sample_symbol)
@@ -559,7 +498,7 @@ with tab_value_dividend:
     display_columns = ["Mã", "Giá", "Cổ tức 2024", "Cổ tức 2025",
                        "Cổ tức 2026", "Tỷ suất cổ tức (%)", "P/E", "P/B", "EPS", "Vốn hóa (tỷ)"]
     if value_screen.empty:
-        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/Vietcap chưa trả đủ dữ liệu.")
+        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc KBS chưa trả đủ dữ liệu.")
     else:
         st.dataframe(
             value_screen[display_columns].round(2),
@@ -590,7 +529,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
-    - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do Vietcap cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
+    - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do KBS cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
-    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ Deepsfinance; vốn hóa tính từ số cổ phiếu lưu hành Vietcap × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai Deepsfinance; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ Deepsfinance; vốn hóa tính từ số cổ phiếu lưu hành KBS × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai Deepsfinance; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
     """)
