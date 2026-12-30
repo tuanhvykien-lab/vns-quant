@@ -312,6 +312,79 @@ def load_analystbro_valuation():
     raise ValueError("Không nhận diện được các cột Mã, P/E, P/B và tỷ suất cổ tức trên AnalystBro.")
 
 
+@st.cache_data(ttl=30 * 60, show_spinner=False)
+def load_analystbro_technical():
+    """Fetch HOSE technical table and identify active/recent breakout signals."""
+    url = "https://analystbro.net/markets/HOSE/stocks/technical"
+    response = requests.get(
+        url,
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
+        timeout=30
+    )
+    response.raise_for_status()
+    tables = pd.read_html(StringIO(response.text))
+    if not tables:
+        raise ValueError("Trang AnalystBro không trả về bảng kỹ thuật.")
+
+    def norm(value):
+        value = unicodedata.normalize("NFKD", str(value).lower())
+        value = "".join(ch for ch in value if not unicodedata.combining(ch))
+        return "".join(ch for ch in value if ch.isalnum())
+
+    aliases = {
+        "Mã": ("stock", "ticker", "symbol", "ma"),
+        "Giá": ("closevnd", "close", "price", "gia"),
+        "Thay đổi (%)": ("change", "changepercent"),
+        "Xu hướng ngày": ("trenddaily", "dailytrend"),
+        "Xu hướng tuần": ("trendweekly", "weeklytrend"),
+        "Sức mạnh": ("strength",),
+        "Thanh khoản": ("liquidity",),
+        "Phase": ("phase",),
+        "Mốc kỹ thuật": ("keylevel",),
+        "Cách điểm breakout": ("closetobreakout",),
+        "Hoạt động volume": ("volumeactivity",),
+        "Tín hiệu 10 ngày": ("signals10days", "signals"),
+        "Mẫu hình": ("chartpatterns", "patterns"),
+    }
+
+    for table in tables:
+        if isinstance(table.columns, pd.MultiIndex):
+            table.columns = [
+                " ".join(str(part) for part in col if str(part) != "nan").strip()
+                for col in table.columns
+            ]
+        lookup = {norm(col): col for col in table.columns}
+        selected = {}
+        for target, candidates in aliases.items():
+            source = next((lookup[key] for key in candidates if key in lookup), None)
+            if source is not None:
+                selected[target] = source
+        if not all(key in selected for key in ("Mã", "Phase", "Tín hiệu 10 ngày")):
+            continue
+        result = pd.DataFrame()
+        result["Mã"] = table[selected["Mã"]].astype(str).str.extract(r"([A-Z]{3})", expand=False)
+        for target, source in selected.items():
+            if target == "Mã":
+                continue
+            result[target] = table[source].fillna("").astype(str).str.replace(r"\\s+", " ", regex=True).str.strip()
+        result = result.dropna(subset=["Mã"]).drop_duplicates(subset=["Mã"])
+        if len(result) >= 100:
+            signals = result["Tín hiệu 10 ngày"].str.lower()
+            recent_breakout = signals.str.contains(r"breakout", regex=True) & signals.str.contains(
+                r"(today|hôm nay|1 day ago|2 days ago|3 days ago|4 days ago|5 days ago|1 day|2 days|3 days|4 days|5 days)",
+                regex=True
+            )
+            phase_breakout = result["Phase"].str.strip().str.lower().eq("breakout")
+            result["Lý do vào danh sách"] = np.where(
+                phase_breakout & recent_breakout, "Phase Breakout + tín hiệu mới",
+                np.where(phase_breakout, "Phase Breakout", "Tín hiệu Breakout ≤ 5 phiên")
+            )
+            result = result[phase_breakout | recent_breakout].copy()
+            result["Ưu tiên"] = np.where(phase_breakout & recent_breakout, 0, np.where(phase_breakout, 1, 2))
+            return result.sort_values(["Ưu tiên", "Mã"]).drop(columns=["Ưu tiên"]).reset_index(drop=True)
+    raise ValueError("Không nhận diện được bảng technical hoặc các cột Phase/Signals trên AnalystBro.")
+
+
 def analyze_long_base(symbol, frame):
     """Screen the latest 63-session accumulation base and label recent breakouts."""
     if frame is None or len(frame) < 150:
@@ -544,6 +617,38 @@ try:
 except Exception as exc:
     st.error(f"Chưa tải/đọc được dữ liệu AnalystBro: {exc}")
     st.caption("Long Base vẫn hoạt động độc lập; lỗi nguồn định giá không ảnh hưởng bộ lọc này.")
+
+
+st.divider()
+st.header("AnalystBro Breakout")
+st.caption("Lấy trực tiếp trạng thái Phase và tín hiệu Breakout mới trong tối đa 5 phiên gần nhất từ bảng Technical của AnalystBro. Đây là bộ lọc tham khảo độc lập, không thay đổi Long Base hay Value + Dividend.")
+try:
+    with st.spinner("Đang tải tín hiệu Breakout HOSE từ AnalystBro…"):
+        breakout_table = load_analystbro_technical()
+    st.caption(f"Nguồn: [AnalystBro – HOSE Technical](https://analystbro.net/markets/HOSE/stocks/technical) • {len(breakout_table)} mã có Phase Breakout hoặc tín hiệu Breakout mới.")
+    if breakout_table.empty:
+        st.info("Hiện chưa có mã đáp ứng trạng thái/tín hiệu Breakout.")
+    else:
+        breakout_columns = [
+            col for col in [
+                "Mã", "Giá", "Thay đổi (%)", "Xu hướng ngày", "Xu hướng tuần",
+                "Sức mạnh", "Thanh khoản", "Phase", "Mốc kỹ thuật",
+                "Cách điểm breakout", "Hoạt động volume", "Tín hiệu 10 ngày",
+                "Mẫu hình", "Lý do vào danh sách"
+            ] if col in breakout_table.columns
+        ]
+        st.metric("Số cổ phiếu Breakout", len(breakout_table))
+        st.dataframe(breakout_table[breakout_columns], use_container_width=True, hide_index=True)
+        st.download_button(
+            "Tải danh sách AnalystBro Breakout CSV",
+            breakout_table.to_csv(index=False).encode("utf-8-sig"),
+            "vns_quant_analystbro_breakout.csv",
+            "text/csv",
+            key="analystbro_breakout_csv"
+        )
+except Exception as exc:
+    st.error(f"Chưa tải/đọc được bảng Technical AnalystBro: {exc}")
+    st.caption("Bộ lọc Long Base và Value + Dividend vẫn hoạt động độc lập.")
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
