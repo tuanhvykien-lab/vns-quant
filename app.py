@@ -180,11 +180,17 @@ def load_prices(symbols):
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_valuation_metrics(symbol):
-    """Load P/E, dividend yield and EPS from KBS only; valuation data never affects screening."""
-    def fetch_rows(report_type):
+    """Read valuation metrics only from KBS IIS finance-info endpoint."""
+    def fetch_rows(report_type, term_type):
         params = {
-            "type": report_type, "termtype": 2, "termType": 2, "code": symbol,
-            "page": 1, "pageSize": 100, "unit": 1000000000, "languageid": 1,
+            "type": report_type,
+            "termtype": term_type,
+            "termType": term_type,
+            "code": symbol,
+            "page": 1,
+            "pageSize": 100,
+            "unit": 1000000000,
+            "languageid": 1,
         }
         response = requests.get(
             KBS_BASE + "/stock/finance-info/" + symbol,
@@ -195,78 +201,93 @@ def load_valuation_metrics(symbol):
         content = payload.get("Content", payload.get("content", {})) if isinstance(payload, dict) else {}
         rows = []
 
-        def collect(node):
+        def walk(node):
             if isinstance(node, dict):
-                if any(key in node for key in ("Name", "NameEn", "name", "nameEn")):
+                # KBS uses Name/NameEn on ratio rows; tolerate casing variations.
+                if any(str(key).lower() in ("name", "nameen") for key in node):
                     rows.append(node)
                 for value in node.values():
                     if isinstance(value, (dict, list)):
-                        collect(value)
+                        walk(value)
             elif isinstance(node, list):
                 for item in node:
-                    collect(item)
-        collect(content)
+                    walk(item)
+        walk(content)
         return rows
 
-    def number(value):
-        if value is None or value == "":
-            return None
+    def norm_label(row):
+        label = " ".join(str(row.get(k, "")) for k in
+                         ("Name", "name", "NameEn", "nameEn", "ReportComponentName"))
+        label = unicodedata.normalize("NFKD", label.lower())
+        label = "".join(ch for ch in label if not unicodedata.combining(ch))
+        compact = "".join(ch for ch in label if ch.isalnum() or ch in "/%")
+        return label, compact
+
+    def row_number(row):
+        # Prefer Value1 (latest period); also handle alternate KBS casing.
+        for i in range(1, 9):
+            raw = row.get(f"Value{i}", row.get(f"value{i}"))
+            if raw is None or raw == "":
+                continue
+            try:
+                value = float(str(raw).replace(",", "").strip())
+                if np.isfinite(value):
+                    return value
+            except (TypeError, ValueError):
+                pass
+        return None
+
+    pe = dividend_yield = eps = None
+    # Ratios can be grouped differently by reporting period on KBS.
+    for term_type in (1, 2):
         try:
-            result = float(str(value).strip().replace(",", ""))
-            return result if np.isfinite(result) else None
-        except (TypeError, ValueError):
-            return None
-
-    def row_label(row):
-        label = str(row.get("Name", row.get("name", ""))).strip()
-        label_en = str(row.get("NameEn", row.get("nameEn", ""))).strip()
-        normalized = unicodedata.normalize("NFKD", (label + " " + label_en).lower())
-        normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
-        return normalized, normalized.replace(" ", "").replace("_", "")
-
-    def row_value(row):
-        return next((v for i in range(1, 5)
-                     if (v := number(row.get(f"Value{i}"))) is not None), None)
-
-    try:
-        ratio_rows = fetch_rows("CSTC")
-        pe = dividend_yield = eps = None
-        for row in ratio_rows:
-            normalized, compact = row_label(row)
-            value = row_value(row)
+            rows = fetch_rows("CSTC", term_type)
+        except Exception:
+            continue
+        for row in rows:
+            label, compact = norm_label(row)
+            value = row_number(row)
             if value is None:
                 continue
-            if pe is None and ("p/e" in compact or "price/earnings" in compact or "pe ratio" in normalized):
+            if pe is None and (
+                "p/e" in compact or "pe ratio" in label or
+                "price/earnings" in label or "price earnings" in label
+            ):
                 pe = value
             if dividend_yield is None and (
-                "tysuatcotuc" in compact or "dividendyield" in compact or
-                "dividend yield" in normalized or
-                ("co tuc" in normalized and ("yield" in normalized or "ty suat" in normalized))
+                "dividendyield" in compact or "tysuatcotuc" in compact or
+                ("co tuc" in label and ("yield" in label or "ty suat" in label))
             ):
                 dividend_yield = value
             if eps is None and (
                 compact == "eps" or "earningspershare" in compact or
-                "earningpershare" in compact or "thunhaptrenmoicophieu" in compact or
-                "laicobantrencophieu" in compact or "earnings per share" in normalized
+                "earningpershare" in compact or "laicobantrencophieu" in compact or
+                "thunhaptrenmoicophieu" in compact
             ):
                 eps = value
+        if pe is not None and dividend_yield is not None and eps is not None:
+            break
 
-        # KBS reports EPS as an income-statement line item on some symbols,
-        # so query KQKD separately instead of assuming EPS is always in CSTC.
-        if eps is None:
-            for row in fetch_rows("KQKD"):
-                normalized, compact = row_label(row)
+    # KBS may place EPS in its income-statement response rather than ratios.
+    if eps is None:
+        for term_type in (1, 2):
+            try:
+                rows = fetch_rows("KQKD", term_type)
+            except Exception:
+                continue
+            for row in rows:
+                label, compact = norm_label(row)
                 if (
                     compact == "eps" or "earningspershare" in compact or
-                    "earningpershare" in compact or "thunhaptrenmoicophieu" in compact or
-                    "laicobantrencophieu" in compact or "earnings per share" in normalized
+                    "earningpershare" in compact or "laicobantrencophieu" in compact or
+                    "thunhaptrenmoicophieu" in compact
                 ):
-                    eps = row_value(row)
+                    eps = row_number(row)
                     if eps is not None:
                         break
-        return pe, dividend_yield, eps
-    except Exception:
-        return None, None, None
+            if eps is not None:
+                break
+    return pe, dividend_yield, eps
 
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
