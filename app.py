@@ -180,15 +180,15 @@ def load_prices(symbols):
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_valuation_metrics(symbol):
-    """Load latest P/E and dividend yield from KBS financial ratios; never affects screening."""
-    try:
+    """Load P/E, dividend yield and EPS from KBS only; valuation data never affects screening."""
+    def fetch_rows(report_type):
         params = {
-            "type": "CSTC", "termtype": 2, "termType": 2, "code": symbol,
+            "type": report_type, "termtype": 2, "termType": 2, "code": symbol,
             "page": 1, "pageSize": 100, "unit": 1000000000, "languageid": 1,
         }
         response = requests.get(
             KBS_BASE + "/stock/finance-info/" + symbol,
-            params=params, headers=KBS_HEADERS, timeout=15
+            params=params, headers=KBS_HEADERS, timeout=20
         )
         response.raise_for_status()
         payload = response.json()
@@ -206,25 +206,34 @@ def load_valuation_metrics(symbol):
                 for item in node:
                     collect(item)
         collect(content)
+        return rows
 
-        def number(value):
-            if value is None or value == "":
-                return None
-            try:
-                result = float(str(value).strip().replace(",", ""))
-                return result if np.isfinite(result) else None
-            except (TypeError, ValueError):
-                return None
+    def number(value):
+        if value is None or value == "":
+            return None
+        try:
+            result = float(str(value).strip().replace(",", ""))
+            return result if np.isfinite(result) else None
+        except (TypeError, ValueError):
+            return None
 
+    def row_label(row):
+        label = str(row.get("Name", row.get("name", ""))).strip()
+        label_en = str(row.get("NameEn", row.get("nameEn", ""))).strip()
+        normalized = unicodedata.normalize("NFKD", (label + " " + label_en).lower())
+        normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+        return normalized, normalized.replace(" ", "").replace("_", "")
+
+    def row_value(row):
+        return next((v for i in range(1, 5)
+                     if (v := number(row.get(f"Value{i}"))) is not None), None)
+
+    try:
+        ratio_rows = fetch_rows("CSTC")
         pe = dividend_yield = eps = None
-        for row in rows:
-            label = str(row.get("Name", row.get("name", ""))).strip()
-            label_en = str(row.get("NameEn", row.get("nameEn", ""))).strip()
-            normalized = unicodedata.normalize("NFKD", (label + " " + label_en).lower())
-            normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
-            compact = normalized.replace(" ", "").replace("_", "")
-            value = next((v for i in range(1, 5)
-                          if (v := number(row.get(f"Value{i}"))) is not None), None)
+        for row in ratio_rows:
+            normalized, compact = row_label(row)
+            value = row_value(row)
             if value is None:
                 continue
             if pe is None and ("p/e" in compact or "price/earnings" in compact or "pe ratio" in normalized):
@@ -241,6 +250,20 @@ def load_valuation_metrics(symbol):
                 "laicobantrencophieu" in compact or "earnings per share" in normalized
             ):
                 eps = value
+
+        # KBS reports EPS as an income-statement line item on some symbols,
+        # so query KQKD separately instead of assuming EPS is always in CSTC.
+        if eps is None:
+            for row in fetch_rows("KQKD"):
+                normalized, compact = row_label(row)
+                if (
+                    compact == "eps" or "earningspershare" in compact or
+                    "earningpershare" in compact or "thunhaptrenmoicophieu" in compact or
+                    "laicobantrencophieu" in compact or "earnings per share" in normalized
+                ):
+                    eps = row_value(row)
+                    if eps is not None:
+                        break
         return pe, dividend_yield, eps
     except Exception:
         return None, None, None
