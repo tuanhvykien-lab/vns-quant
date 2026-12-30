@@ -580,16 +580,16 @@ with tab_value_dividend:
         st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
         f1, f2 = st.columns(2)
         with f1:
-            max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=30.0, value=12.0, step=0.5, key="value_max_pe")
+            max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
         with f2:
-            min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
+            min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
         if "Vốn hóa (tỷ)" not in valuation_table.columns:
             raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
 
         value_screen = valuation_table.copy()
         value_screen = value_screen[
             value_screen["Vốn hóa (tỷ)"].notna()
-            & (value_screen["Vốn hóa (tỷ)"] > 500)
+            & (value_screen["Vốn hóa (tỷ)"] > 1000)
             & value_screen["P/E"].notna()
             & (value_screen["P/E"] > 0)
             & (value_screen["P/E"] <= max_pe)
