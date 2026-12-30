@@ -507,9 +507,8 @@ with tab_long_base:
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
-            "Mã", "P/E", "Tỷ suất cổ tức", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
-            "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
-            "GTGD TB20 (tỷ)", "Breakout 5 phiên"
+            "Mã", "P/E", "Tỷ suất cổ tức", "Giá hiện tại", "MA50 hiện tại",
+            "Breakout 5 phiên"
         ]].round(2), use_container_width=True, hide_index=True)
         st.download_button(
             "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
@@ -586,7 +585,10 @@ with tab_trend:
             st.metric("Số cổ phiếu đạt Trend Following", len(trend_results))
             # Keep the VN-Index relative-strength filter internally, but hide its two comparison columns.
             trend_display = trend_results.drop(
-                columns=["VN-Index 60 phiên (%)", "Vượt VN-Index (điểm %)"],
+                columns=[
+                    "VN-Index 60 phiên (%)", "Vượt VN-Index (điểm %)",
+                    "Ngày dữ liệu", "GTGD TB20 (tỷ)"
+                ],
                 errors="ignore"
             )
             st.dataframe(trend_display, use_container_width=True, hide_index=True)
