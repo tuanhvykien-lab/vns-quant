@@ -436,7 +436,7 @@ with tab_long_base:
             lb_fig.update_layout(
                 title=f"{lb_selected} – Nền tích lũy", height=310,
                 xaxis_rangeslider_visible=False, hovermode="x unified",
-                xaxis=dict(type="date", tickformat="%b\\n%Y", dtick="M1"),
+                xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
                 hoverlabel=dict(namelength=-1)
             )
             st.plotly_chart(lb_fig, use_container_width=True)
@@ -510,7 +510,7 @@ with tab_trend:
                 trend_fig.update_layout(
                     title=f"{trend_selected} – Trend Following", height=310,
                     xaxis_rangeslider_visible=False, hovermode="x unified",
-                    xaxis=dict(type="date", tickformat="%b\\n%Y", dtick="M1"),
+                    xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
                     hoverlabel=dict(namelength=-1)
                 )
                 st.plotly_chart(trend_fig, use_container_width=True)
