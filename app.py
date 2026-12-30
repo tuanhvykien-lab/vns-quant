@@ -86,7 +86,7 @@ def load_prices(symbols):
     frames, failed = {}, []
     stats = {"kbs": 0, "yahoo": 0}
     end_date = pd.Timestamp.now().normalize()
-    start_date = end_date - pd.Timedelta(days=450)
+    start_date = end_date - pd.Timedelta(days=365)
 
     def fetch_kbs(symbol):
         try:
@@ -113,7 +113,7 @@ def load_prices(symbols):
             frame = frame[frame["Volume"].fillna(0) > 0]
             if not frame.empty and frame["Close"].median() < 1000:
                 frame[["Open", "Close", "High", "Low"]] *= 1000
-            return frame if len(frame) >= 260 else None
+            return frame if len(frame) >= 200 else None
         except Exception:
             return None
 
@@ -126,7 +126,7 @@ def load_prices(symbols):
             except Exception:
                 frame = None
             if frame is not None and not frame.empty:
-                frames[symbol] = frame.tail(320).copy()
+                frames[symbol] = frame.tail(260).copy()
                 stats["kbs"] += 1
 
     missing = [symbol for symbol in symbols if symbol not in frames]
@@ -134,7 +134,7 @@ def load_prices(symbols):
         batch = missing[start:start + 10]
         try:
             raw = yf.download(
-                [symbol + ".VN" for symbol in batch], period="2y", interval="1d",
+                [symbol + ".VN" for symbol in batch], period="1y", interval="1d",
                 auto_adjust=True, group_by="ticker", threads=False, progress=False, timeout=30
             )
             if raw is None or raw.empty:
@@ -166,8 +166,8 @@ def load_prices(symbols):
                     # matching the KBS path before calculating traded value.
                     if not frame.empty and frame["Close"].median() < 1000:
                         frame[["Open", "High", "Low", "Close"]] *= 1000
-                    if len(frame) >= 260:
-                        frames[symbol] = frame.tail(320).copy()
+                    if len(frame) >= 200:
+                        frames[symbol] = frame.tail(260).copy()
                         stats["yahoo"] += 1
                     else:
                         failed.append(symbol)
@@ -539,7 +539,7 @@ st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá tr
 with st.sidebar:
     st.header("Cài đặt")
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
-    st.caption("Dữ liệu giá ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng.")
+    st.caption("Dữ liệu giá chỉ lấy trong 1 năm gần nhất; ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng.")
 
 if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
