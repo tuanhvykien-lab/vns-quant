@@ -216,7 +216,7 @@ def load_valuation_metrics(symbol):
             except (TypeError, ValueError):
                 return None
 
-        pe = dividend_yield = roe = None
+        pe = dividend_yield = eps = None
         for row in rows:
             label = str(row.get("Name", row.get("name", ""))).strip()
             label_en = str(row.get("NameEn", row.get("nameEn", ""))).strip()
@@ -235,9 +235,13 @@ def load_valuation_metrics(symbol):
                 ("co tuc" in normalized and ("yield" in normalized or "ty suat" in normalized))
             ):
                 dividend_yield = value
-            if roe is None and (compact == "roe" or "returnonequity" in compact or "loinhuantren von chu so huu" in normalized):
-                roe = value
-        return pe, dividend_yield, roe
+            if eps is None and (
+                compact == "eps" or "earningspershare" in compact or
+                "earningpershare" in compact or "thunhaptrenmoicophieu" in compact or
+                "laico ban tren co phieu" in compact
+            ):
+                eps = value
+        return pe, dividend_yield, eps
     except Exception:
         return None, None, None
 
@@ -271,7 +275,7 @@ def load_analystbro_valuation():
         "P/S": ("ps", "psratio"),
         "Tỷ suất cổ tức (%)": ("dividendyield", "dividendyieldpercent", "tysuatcotuc"),
         "Payout ratio (%)": ("payoutratio", "payoutratiopercent"),
-        "ROE (%)": ("roe", "returnonequity", "roepercent"),
+        "EPS": ("eps", "earningpershare", "earningspershare"),
     }
 
     def to_number(value):
@@ -301,7 +305,7 @@ def load_analystbro_valuation():
             continue
         result = pd.DataFrame()
         result["Mã"] = table[selected["Mã"]].astype(str).str.extract(r"([A-Z]{3})", expand=False)
-        for target in ("Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "Tỷ suất cổ tức (%)", "Payout ratio (%)", "ROE (%)"):
+        for target in ("Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "Tỷ suất cổ tức (%)", "Payout ratio (%)", "EPS"):
             if target in selected:
                 if target == "Ngành":
                     result[target] = table[selected[target]].astype(str)
@@ -366,11 +370,11 @@ def analyze_long_base(symbol, frame):
     if avg_turnover_20 < 2_000_000_000:
         return None
 
-    pe, dividend_yield, roe = load_valuation_metrics(symbol)
+    pe, dividend_yield, eps = load_valuation_metrics(symbol)
     return {
         "Mã": symbol,
         "P/E": pe,
-        "ROE": (f"{(roe * 100 if abs(roe) <= 1 else roe):.2f}%" if roe is not None else ""),
+        "EPS": eps,
         "Tỷ suất cổ tức": (
             f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
             if dividend_yield is not None else ""
@@ -449,7 +453,7 @@ else:
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
     st.dataframe(long_base_results[[
-        "Mã", "P/E", "ROE", "Tỷ suất cổ tức", "Giá hiện tại", "MA50 hiện tại",
+        "Mã", "P/E", "EPS", "Tỷ suất cổ tức", "Giá hiện tại", "MA50 hiện tại",
         "Breakout 5 phiên"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
@@ -531,7 +535,7 @@ try:
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
     display_columns = [
-        col for col in ["Mã", "Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "ROE (%)", "Tỷ suất cổ tức (%)", "Payout ratio (%)"]
+        col for col in ["Mã", "Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "EPS", "Tỷ suất cổ tức (%)", "Payout ratio (%)"]
         if col in value_screen.columns
     ]
     if value_screen.empty:
