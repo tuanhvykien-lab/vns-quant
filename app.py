@@ -305,13 +305,14 @@ def analyze_trend_following(symbol, frame, vnindex_close):
 
     # Stock must outperform VN-Index over the same 60-session window.
     benchmark = vnindex_close.dropna()
-    common_end = min(data.index[-1], benchmark.index[-1])
-    stock_hist = close.loc[:common_end]
-    index_hist = benchmark.loc[:common_end]
-    if len(stock_hist) < 61 or len(index_hist) < 61:
+    aligned = pd.concat(
+        [close.rename("stock"), benchmark.rename("vnindex")],
+        axis=1, join="inner"
+    ).dropna()
+    if len(aligned) < 61:
         return None
-    stock_return = (float(stock_hist.iloc[-1]) / float(stock_hist.iloc[-61]) - 1.0) * 100.0
-    index_return = (float(index_hist.iloc[-1]) / float(index_hist.iloc[-61]) - 1.0) * 100.0
+    stock_return = (float(aligned["stock"].iloc[-1]) / float(aligned["stock"].iloc[-61]) - 1.0) * 100.0
+    index_return = (float(aligned["vnindex"].iloc[-1]) / float(aligned["vnindex"].iloc[-61]) - 1.0) * 100.0
     if stock_return <= index_return:
         return None
 
