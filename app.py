@@ -363,7 +363,7 @@ if auto_refresh:
 
 UNIVERSE, universe_counts, universe_source = load_market_universe()
 if not UNIVERSE:
-    st.error("Không lấy được danh sách mã từ KBS. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
+    st.error("Không lấy được danh sách mã từ Vietcap. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
     st.stop()
 
 with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã trên HOSE, HNX và UPCoM…", expanded=False) as status:
@@ -493,7 +493,7 @@ with tab_value_dividend:
             try:
                 metrics = future.result()
                 current_price = float(frame["Close"].iloc[-1])
-                cap = load_kbs_market_cap(symbol, current_price)
+                cap = load_vietcap_market_cap(symbol, current_price)
                 pe, eps, pb = metrics["pe"], metrics["eps"], metrics["pb"]
                 yearly_yields = metrics["yearly_yields"]
                 if cap is None or cap <= 500:
@@ -553,7 +553,7 @@ with tab_value_dividend:
                 "Cổ tức 2024 (đ/cp)": sample_data["yearly_cash"][2024],
                 "Cổ tức 2025 (đ/cp)": sample_data["yearly_cash"][2025],
                 "Cổ tức 2026 (đ/cp)": sample_data["yearly_cash"][2026],
-                "Vốn hóa (tỷ)": load_kbs_market_cap(sample_symbol, sample_price)
+                "Vốn hóa (tỷ)": load_vietcap_market_cap(sample_symbol, sample_price)
             })
         if sample_rows:
             st.dataframe(pd.DataFrame(sample_rows).round(2), use_container_width=True, hide_index=True)
