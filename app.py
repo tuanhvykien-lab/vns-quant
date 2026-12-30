@@ -12,171 +12,112 @@ from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(page_title="VNS Quant – Long Base", page_icon="📈", layout="wide")
 
-KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
-KBS_HEADERS = {
-    "User-Agent": "Mozilla/5.0",
-    "Accept": "application/json",
-    "Accept-Language": "vi",
-    "x-lang": "vi",
-}
+VIETCAP_BASE = "https://trading.vietcap.com.vn/api"
+VIETCAP_HEADERS = {"User-Agent":"Mozilla/5.0","Accept":"application/json, text/plain, */*","Accept-Language":"vi-VN,vi;q=0.9,en;q=0.8","Content-Type":"application/json","Referer":"https://trading.vietcap.com.vn/","Origin":"https://trading.vietcap.com.vn"}
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    """Load the KBS public stock master, then KBS per-board endpoints."""
+    """Load Vietcap listed stocks and split by exchange."""
     boards = ("HOSE", "HNX", "UPCOM")
-    symbol_keys = ("symbol", "sb", "code", "ticker", "stockCode", "StockSymbol", "stock_code")
-    exchange_keys = ("exchange", "organ_name", "organName", "board", "market", "exchange_name", "floor")
-
-    def clean_symbol(value):
-        if not isinstance(value, str):
-            return None
-        value = value.strip().upper()
-        return value if len(value) == 3 and value.isalpha() else None
-
-    def walk(node):
-        """Yield dictionaries and bare symbols from arbitrarily nested KBS JSON."""
-        if isinstance(node, dict):
-            yield node
-            for value in node.values():
-                yield from walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                yield from walk(value)
-        elif isinstance(node, str):
-            symbol = clean_symbol(node)
-            if symbol:
-                yield symbol
-
-    def board_name(value):
-        value = str(value or "").strip().upper().replace(" ", "")
-        if "UPCOM" in value or "UPCOM" in value.replace("_", ""):
-            return "UPCOM"
-        if "HOSE" in value or "HSX" in value:
-            return "HOSE"
-        if "HNX" in value:
-            return "HNX"
-        return None
-
     try:
-        response = requests.get(KBS_BASE + "/stock/search/data", headers=KBS_HEADERS, timeout=25)
-        response.raise_for_status()
-        payload = response.json()
-        by_exchange = {board: set() for board in boards}
-        for node in walk(payload):
-            if not isinstance(node, dict):
+        r = requests.get(VIETCAP_BASE + "/price/symbols/getAll", headers=VIETCAP_HEADERS, timeout=25)
+        r.raise_for_status()
+        data = r.json()
+        if isinstance(data, dict):
+            data = data.get("data", data.get("symbols", []))
+        grouped = {b: set() for b in boards}
+        for row in data if isinstance(data, list) else []:
+            if not isinstance(row, dict) or str(row.get("type", "STOCK")).upper() != "STOCK":
                 continue
-            symbol = next((clean_symbol(node.get(key)) for key in symbol_keys if clean_symbol(node.get(key))), None)
-            exchange = next((node.get(key) for key in exchange_keys if node.get(key) not in (None, "")), None)
-            board = board_name(exchange)
-            if symbol and board:
-                by_exchange[board].add(symbol)
-        symbols = sorted(set().union(*by_exchange.values()))
-        if symbols:
-            return symbols, {board: len(items) for board, items in by_exchange.items()}, "KBS public stock master"
-    except Exception:
-        pass
-
-    # KBS per-board fallback: accept both object rows and arrays of ticker strings.
-    by_exchange = {board: set() for board in boards}
-    errors = []
-    for board in boards:
-        try:
-            response = requests.get(KBS_BASE + "/index/" + board + "/stocks", headers=KBS_HEADERS, timeout=20)
-            response.raise_for_status()
-            found = set()
-            for node in walk(response.json()):
-                if isinstance(node, str):
-                    found.add(node)
-                elif isinstance(node, dict):
-                    for key in symbol_keys:
-                        symbol = clean_symbol(node.get(key))
-                        if symbol:
-                            found.add(symbol)
-            by_exchange[board] = found
-            if not found:
-                errors.append(board)
-        except Exception:
-            errors.append(board)
-    symbols = sorted(set().union(*by_exchange.values()))
-    source = "KBS per-board fallback" + (f" (thiếu: {', '.join(errors)})" if errors else "")
-    return symbols, {board: len(items) for board, items in by_exchange.items()}, source
+            symbol = str(row.get("symbol", "")).strip().upper()
+            board = str(row.get("board", row.get("exchange", ""))).strip().upper()
+            if len(symbol) == 3 and symbol.isalpha() and board in grouped:
+                grouped[board].add(symbol)
+        symbols = sorted(set().union(*grouped.values()))
+        if not symbols:
+            return [], {b: 0 for b in boards}, "Vietcap trả về danh sách rỗng/không đúng định dạng"
+        return symbols, {b: len(v) for b, v in grouped.items()}, "Vietcap public stock master"
+    except Exception as exc:
+        return [], {b: 0 for b in boards}, "Vietcap lỗi: " + type(exc).__name__ + ": " + str(exc)
 
 
 @st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
 def load_prices(symbols):
-    """Load daily candles exclusively from KBS public API; no fallback source."""
+    """Load daily OHLCV from Vietcap public chart API only."""
     frames, failed = {}, []
-    stats = {"kbs": 0}
+    stats = {"vietcap": 0}
     end_date = pd.Timestamp.now().normalize()
-    start_date = end_date - pd.Timedelta(days=365)
+    start_date = end_date - pd.Timedelta(days=420)
+    to_ts = int((end_date + pd.Timedelta(days=1)).timestamp())
 
-    def fetch_kbs(symbol):
+    def fetch_vietcap(symbol):
         try:
-            params = {"sdate": start_date.strftime("%d-%m-%Y"), "edate": end_date.strftime("%d-%m-%Y")}
-            response = requests.get(KBS_BASE + "/stocks/" + symbol + "/data_day", params=params, headers=KBS_HEADERS, timeout=25)
-            response.raise_for_status()
-            payload = response.json()
-            rows = payload.get("data_day", payload.get("data", [])) if isinstance(payload, dict) else payload
-            if not rows:
+            body = {"timeFrame":"ONE_DAY","symbols":[symbol],"to":to_ts,"countBack":300}
+            r = requests.post(VIETCAP_BASE + "/chart/OHLCChart/gap-chart", json=body, headers=VIETCAP_HEADERS, timeout=25)
+            r.raise_for_status()
+            data = r.json()
+            if isinstance(data, dict):
+                data = data.get("data", data.get("result", []))
+            if not isinstance(data, list) or not data or not isinstance(data[0], dict):
                 return None
-            frame = pd.DataFrame(rows)
-            mapping = {"t": "Date", "o": "Open", "h": "High", "l": "Low", "c": "Close", "v": "Volume"}
-            if not all(column in frame.columns for column in mapping):
+            q = data[0]
+            keys = ("t","o","h","l","c","v")
+            if not all(k in q for k in keys):
                 return None
-            frame = frame.rename(columns=mapping)
-            frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
-            frame = frame.set_index("Date").sort_index()
-            for column in ("Open", "High", "Low", "Close", "Volume"):
-                frame[column] = pd.to_numeric(frame[column], errors="coerce")
-            frame = frame[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
-            frame = frame[frame["Volume"].fillna(0) > 0]
-            if not frame.empty and frame["Close"].median() < 1000:
-                frame[["Open", "Close", "High", "Low"]] *= 1000
-            return frame if len(frame) >= 200 else None
+            n = min(len(q[k]) for k in keys)
+            if n < 150:
+                return None
+            df = pd.DataFrame({"Date":pd.to_datetime(q["t"][:n],unit="s",errors="coerce"),"Open":q["o"][:n],"High":q["h"][:n],"Low":q["l"][:n],"Close":q["c"][:n],"Volume":q["v"][:n]})
+            df = df.dropna(subset=["Date"]).set_index("Date").sort_index()
+            for col in ("Open","High","Low","Close","Volume"):
+                df[col] = pd.to_numeric(df[col],errors="coerce")
+            df = df[["Open","High","Low","Close","Volume"]].dropna(subset=["Close"])
+            df = df[df["Volume"].fillna(0)>0]
+            if not df.empty and df["Close"].median()<1000:
+                df[["Open","High","Low","Close"]] *= 1000
+            df = df.loc[df.index>=start_date]
+            return df if len(df)>=150 else None
         except Exception:
             return None
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(fetch_kbs, symbol): symbol for symbol in symbols}
+        futures = {pool.submit(fetch_vietcap,x):x for x in symbols}
         for future in as_completed(futures):
-            symbol = futures[future]
-            try:
-                frame = future.result()
-            except Exception:
-                frame = None
+            symbol=futures[future]
+            try: frame=future.result()
+            except Exception: frame=None
             if frame is not None and not frame.empty:
-                frames[symbol] = frame.tail(260).copy()
-                stats["kbs"] += 1
+                frames[symbol]=frame.tail(260).copy()
+                stats["vietcap"]+=1
             else:
                 failed.append(symbol)
-
     return frames, sorted(set(failed)), stats
 
 
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_kbs_market_cap(symbol, current_price):
-    """KBS market-cap helper retained for the Long Base screen only."""
+@st.cache_data(ttl=6 * 60 * 60, max_entries=500, show_spinner=False)
+def load_vietcap_market_cap(symbol, current_price):
+    """Estimate market cap using Vietcap shares outstanding and latest price."""
+    query = "query CompanyCap($ticker: String!) { CompanyListingInfo(ticker: $ticker) { issueShare financialRatio { issueShare } } }"
     try:
-        response = requests.get(
-            KBS_BASE + "/stockinfo/profile/" + symbol,
-            params={"l": 1}, headers=KBS_HEADERS, timeout=20
-        )
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict):
+        r = requests.post("https://trading.vietcap.com.vn/data-mt/graphql", json={"query":query,"variables":{"ticker":symbol}}, headers=VIETCAP_HEADERS, timeout=20)
+        r.raise_for_status()
+        payload = r.json()
+        if payload.get("errors"):
             return None
-        shares = None
-        for key in ("KLCPLH", "outstanding_shares", "OutstandingShares", "totalShares"):
-            raw = payload.get(key)
-            if raw not in (None, ""):
-                try:
-                    shares = float(str(raw).replace(",", ""))
-                    break
-                except (TypeError, ValueError):
-                    pass
+        company = payload.get("data",{}).get("CompanyListingInfo")
+        if isinstance(company,list):
+            company = company[0] if company else None
+        if not isinstance(company,dict):
+            return None
+        shares = company.get("issueShare")
+        if shares in (None,"",0):
+            ratios = company.get("financialRatio") or []
+            if isinstance(ratios,list) and ratios:
+                shares = ratios[0].get("issueShare")
+        shares = float(str(shares).replace(",","")) if shares not in (None,"") else None
         if shares is None or shares <= 0 or current_price is None or current_price <= 0:
             return None
-        return float(current_price) * shares / 1_000_000_000
+        return float(current_price) * shares / 1000000000
     except Exception:
         return None
 
@@ -386,7 +327,7 @@ def analyze_long_base(symbol, frame):
     if avg_turnover_20 < 1_000_000_000:
         return None
 
-    market_cap = load_kbs_market_cap(symbol, current_price)
+    market_cap = load_vietcap_market_cap(symbol, current_price)
     if market_cap is None or market_cap <= 500:
         return None
 
@@ -415,7 +356,7 @@ st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá tr
 with st.sidebar:
     st.header("Cài đặt")
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
-    st.caption("Dữ liệu giá lấy độc quyền từ KBS công khai trong 1 năm gần nhất; không sử dụng nguồn dự phòng khác.")
+    st.caption("Dữ liệu giá lấy độc quyền từ Vietcap công khai trong 1 năm gần nhất; không sử dụng nguồn dự phòng khác.")
 
 if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
@@ -433,7 +374,7 @@ latest_dates = [frame.index.max() for frame in price_map.values() if frame is no
 latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
     f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
-    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
+    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['vietcap']} • "
     f"Ngày dữ liệu mới nhất: {latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
 )
 m1, m2, m3 = st.columns(3)
