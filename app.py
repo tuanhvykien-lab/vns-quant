@@ -351,6 +351,8 @@ with st.sidebar:
 UNIVERSE, universe_counts, universe_source = load_market_universe()
 if not UNIVERSE:
     st.error("Không lấy được danh sách mã từ KBS. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
+    st.warning(f"Chi tiết kết nối KBS: {universe_source}")
+    st.caption("Thông tin này giúp phân biệt lỗi HTTP/timeout, lỗi JSON và phản hồi rỗng hoặc sai cấu trúc. Không có nguồn dữ liệu thay thế nào được sử dụng.")
     st.stop()
 
 with st.status(f"Đang tải dữ liệu cho {len(UNIVERSE):,} mã trên HOSE, HNX và UPCoM…", expanded=False) as status:
