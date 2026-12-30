@@ -543,7 +543,7 @@ else:
 
 st.divider()
 st.header("Value + Dividend")
-st.caption("Bộ lọc độc lập, chỉ dùng dữ liệu định giá HOSE từ AnalystBro; không thay đổi tiêu chí Long Base.")
+st.caption("Bộ lọc độc lập, chỉ dùng dữ liệu định giá HOSE từ AnalystBro; EPS yêu cầu > 3.000 đồng/cổ phiếu; không thay đổi tiêu chí Long Base.")
 try:
     with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
         valuation_table = load_analystbro_valuation()
@@ -569,7 +569,7 @@ try:
         & (value_screen["P/E"] > 0)
         & (value_screen["P/E"] <= max_pe)
         & value_screen["EPS"].notna()
-        & (value_screen["EPS"] > 3)
+        & (value_screen["EPS"] > 3000)
         & value_screen["P/B"].notna()
         & (value_screen["P/B"] > 0)
         & (value_screen["P/B"] <= max_pb)
