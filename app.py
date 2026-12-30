@@ -2,7 +2,6 @@ import time
 import numpy as np
 import pandas as pd
 import streamlit as st
-import yfinance as yf
 import requests
 import unicodedata
 import re
@@ -83,19 +82,16 @@ def load_market_universe():
 
 @st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
 def load_prices(symbols):
-    """KBS public daily candles first; Yahoo Finance is a fallback."""
+    """Load daily candles exclusively from KBS public API; no fallback source."""
     frames, failed = {}, []
-    stats = {"kbs": 0, "yahoo": 0}
+    stats = {"kbs": 0}
     end_date = pd.Timestamp.now().normalize()
     start_date = end_date - pd.Timedelta(days=365)
 
     def fetch_kbs(symbol):
         try:
             params = {"sdate": start_date.strftime("%d-%m-%Y"), "edate": end_date.strftime("%d-%m-%Y")}
-            response = requests.get(
-                KBS_BASE + "/stocks/" + symbol + "/data_day",
-                params=params, headers=KBS_HEADERS, timeout=25
-            )
+            response = requests.get(KBS_BASE + "/stocks/" + symbol + "/data_day", params=params, headers=KBS_HEADERS, timeout=25)
             response.raise_for_status()
             payload = response.json()
             rows = payload.get("data_day", payload.get("data", [])) if isinstance(payload, dict) else payload
@@ -129,53 +125,8 @@ def load_prices(symbols):
             if frame is not None and not frame.empty:
                 frames[symbol] = frame.tail(260).copy()
                 stats["kbs"] += 1
-
-    missing = [symbol for symbol in symbols if symbol not in frames]
-    for start in range(0, len(missing), 10):
-        batch = missing[start:start + 10]
-        try:
-            raw = yf.download(
-                [symbol + ".VN" for symbol in batch], period="1y", interval="1d",
-                auto_adjust=True, group_by="ticker", threads=False, progress=False, timeout=30
-            )
-            if raw is None or raw.empty:
-                failed.extend(batch)
-                continue
-            for symbol in batch:
-                try:
-                    ticker = symbol + ".VN"
-                    frame = None
-                    if isinstance(raw.columns, pd.MultiIndex):
-                        for level in range(raw.columns.nlevels):
-                            if ticker in raw.columns.get_level_values(level):
-                                frame = raw.xs(ticker, axis=1, level=level, drop_level=True)
-                                break
-                        if frame is None and len(batch) == 1:
-                            frame = raw.copy()
-                    elif len(batch) == 1:
-                        frame = raw.copy()
-                    required = ("Open", "High", "Low", "Close", "Volume")
-                    if frame is None or not all(column in frame.columns for column in required):
-                        failed.append(symbol)
-                        continue
-                    frame = frame[list(required)].copy()
-                    for column in frame.columns:
-                        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-                    frame = frame.dropna(subset=["Close"])
-                    frame = frame[frame["Volume"].fillna(0) > 0]
-                    # Yahoo VN prices may be quoted in thousand VND; normalize to VND,
-                    # matching the KBS path before calculating traded value.
-                    if not frame.empty and frame["Close"].median() < 1000:
-                        frame[["Open", "High", "Low", "Close"]] *= 1000
-                    if len(frame) >= 200:
-                        frames[symbol] = frame.tail(260).copy()
-                        stats["yahoo"] += 1
-                    else:
-                        failed.append(symbol)
-                except Exception:
-                    failed.append(symbol)
-        except Exception:
-            failed.extend(batch)
+            else:
+                failed.append(symbol)
 
     return frames, sorted(set(failed)), stats
 
@@ -442,7 +393,7 @@ st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá tr
 with st.sidebar:
     st.header("Cài đặt")
     auto_refresh = st.toggle("Tự tải lại mỗi 30 phút", value=True)
-    st.caption("Dữ liệu giá chỉ lấy trong 1 năm gần nhất; ưu tiên KBS công khai, Yahoo Finance là nguồn dự phòng.")
+    st.caption("Dữ liệu giá lấy độc quyền từ KBS công khai trong 1 năm gần nhất; không sử dụng nguồn dự phòng khác.")
 
 if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
@@ -463,7 +414,6 @@ latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
     f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
     f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
-    f"Yahoo: {price_stats['yahoo']} • Dữ liệu mới nhất: "
     f"{latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
 )
 m1, m2, m3 = st.columns(3)
