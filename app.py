@@ -180,268 +180,72 @@ def load_prices(symbols):
 
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_valuation_metrics(symbol):
-    """Read valuation metrics only from KBS IIS finance-info endpoint."""
-    def fetch_rows(report_type, term_type):
-        params = {
-            "type": report_type,
-            "termtype": term_type,
-            "termType": term_type,
-            "code": symbol,
-            "page": 1,
-            "pageSize": 100,
-            "unit": 1000000000,
-            "languageid": 1,
-        }
+def load_cafef_value_data(symbol, current_price):
+    """Fetch valuation, market cap and cash-dividend events from CafeF public company page."""
+    result = {
+        "market_cap": None, "pe": None, "eps": None, "pb": None,
+        "yearly_yields": {2024: None, 2025: None, 2026: None}
+    }
+    try:
+        url = f"https://cafef.vn/du-lieu/{symbol.lower()}/thong-tin-chung.chn"
         response = requests.get(
-            KBS_BASE + "/stock/finance-info/" + symbol,
-            params=params, headers=KBS_HEADERS, timeout=20
+            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "vi-VN,vi;q=0.9"},
+            timeout=20
         )
         response.raise_for_status()
-        payload = response.json()
-        content = payload.get("Content", payload.get("content", {})) if isinstance(payload, dict) else {}
-        rows = []
+        html = response.text
+        text = re.sub(r"<[^>]+>", " ", html)
+        text = (text.replace("&nbsp;", " ").replace("&#160;", " ")
+                    .replace("&amp;", "&").replace("&#39;", "'"))
+        text = re.sub(r"\s+", " ", text)
 
-        def walk(node):
-            if isinstance(node, dict):
-                # KBS uses Name/NameEn on ratio rows; tolerate casing variations.
-                if any(str(key).lower() in ("name", "nameen") for key in node):
-                    rows.append(node)
-                for value in node.values():
-                    if isinstance(value, (dict, list)):
-                        walk(value)
-            elif isinstance(node, list):
-                for item in node:
-                    walk(item)
-        walk(content)
-        return rows
-
-    def norm_label(row):
-        label = " ".join(str(row.get(k, "")) for k in
-                         ("Name", "name", "NameEn", "nameEn", "ReportComponentName"))
-        label = unicodedata.normalize("NFKD", label.lower())
-        label = "".join(ch for ch in label if not unicodedata.combining(ch))
-        compact = "".join(ch for ch in label if ch.isalnum() or ch in "/%")
-        return label, compact
-
-    def row_number(row):
-        # Prefer Value1 (latest period); also handle alternate KBS casing.
-        for i in range(1, 9):
-            raw = row.get(f"Value{i}", row.get(f"value{i}"))
-            if raw is None or raw == "":
-                continue
+        def number_after(pattern):
+            match = re.search(pattern, text, flags=re.I)
+            if not match:
+                return None
+            raw = match.group(1).replace(".", "").replace(",", ".").strip()
             try:
-                value = float(str(raw).replace(",", "").strip())
-                if np.isfinite(value):
-                    return value
+                value = float(raw)
+                return value if np.isfinite(value) else None
             except (TypeError, ValueError):
-                pass
-        return None
+                return None
 
-    pe = dividend_yield = eps = pb = None
-    # Ratios can be grouped differently by reporting period on KBS.
-    for term_type in (1, 2):
-        try:
-            rows = fetch_rows("CSTC", term_type)
-        except Exception:
-            continue
-        for row in rows:
-            label, compact = norm_label(row)
-            value = row_number(row)
-            if value is None:
-                continue
-            if pe is None and (
-                "p/e" in compact or "pe ratio" in label or
-                "price/earnings" in label or "price earnings" in label
-            ):
-                pe = value
-            if dividend_yield is None and (
-                "dividendyield" in compact or "tysuatcotuc" in compact or
-                ("co tuc" in label and ("yield" in label or "ty suat" in label))
-            ):
-                dividend_yield = value
-            if pb is None and (
-                "p/b" in compact or "pb ratio" in label or
-                "price/book" in label or "price book" in label
-            ):
-                pb = value
-            if eps is None and (
-                compact == "eps" or "earningspershare" in compact or
-                "earningpershare" in compact or "laicobantrencophieu" in compact or
-                "thunhaptrenmoicophieu" in compact
-            ):
-                eps = value
-        if pe is not None and dividend_yield is not None and eps is not None and pb is not None:
-            break
+        # CafeF shows EPS and book value in thousand VND/share, market cap in VND bn.
+        eps_thousand = number_after(r"EPS\s+cơ\s+bản\s*\*?\s*\(nghìn\s*đồng\)\s*:?\s*([-\d.,]+)")
+        bvps_thousand = number_after(r"Giá\s+trị\s+sổ\s+sách\s*/\s*cp\s*\(nghìn\s*đồng\)\s*:?\s*([-\d.,]+)")
+        pe = number_after(r"P\s*/\s*E\s*:?\s*([-\d.,]+)")
+        pb = number_after(r"P\s*/\s*B\s*:?\s*([-\d.,]+)")
+        cap = number_after(r"Vốn\s+hóa\s+thị\s+trường\s*\(tỷ\s+đồng\)\s*:?\s*([-\d.,]+)")
+        eps = eps_thousand * 1000 if eps_thousand is not None else None
+        if (pe is None or pe <= 0) and eps and eps > 0 and current_price:
+            pe = float(current_price) / eps
+        if (pb is None or pb <= 0) and bvps_thousand and bvps_thousand > 0 and current_price:
+            pb = float(current_price) / (bvps_thousand * 1000)
 
-    # KBS may place EPS in its income-statement response rather than ratios.
-    if eps is None:
-        for term_type in (1, 2):
+        result.update({"market_cap": cap, "pe": pe, "eps": eps, "pb": pb})
+
+        # CafeF dividend-event rows identify cash dividends and state the rate on par value.
+        events = re.finditer(
+            r"(\d{1,2}[/-]\d{1,2}[/-]20\d{2})\s*:\s*Cổ\s+tức\s+bằng\s+Tiền\s*,?\s*tỷ\s+lệ\s*([\d.,]+)\s*%",
+            text, flags=re.I
+        )
+        totals = {2024: 0.0, 2025: 0.0, 2026: 0.0}
+        for event in events:
+            dt = pd.to_datetime(event.group(1), dayfirst=True, errors="coerce")
             try:
-                rows = fetch_rows("KQKD", term_type)
-            except Exception:
-                continue
-            for row in rows:
-                label, compact = norm_label(row)
-                if (
-                    compact == "eps" or "earningspershare" in compact or
-                    "earningpershare" in compact or "laicobantrencophieu" in compact or
-                    "thunhaptrenmoicophieu" in compact
-                ):
-                    eps = row_number(row)
-                    if eps is not None:
-                        break
-            if eps is not None:
-                break
-    return pe, dividend_yield, eps, pb
-
-
-
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_kbs_cash_dividend_yields(symbol, current_price):
-    """Return annual cash dividend yields from KBS dividend-event records."""
-    years = (2024, 2025, 2026)
-    result = {year: None for year in years}
-    if current_price is None or current_price <= 0:
-        return result
-
-    def flatten(node):
-        # KBS has returned both a bare list and nested {data: [...]} payloads.
-        if isinstance(node, list):
-            for item in node:
-                yield from flatten(item)
-        elif isinstance(node, dict):
-            if any(isinstance(v, (dict, list)) for v in node.values()):
-                for value in node.values():
-                    if isinstance(value, (dict, list)):
-                        yield from flatten(value)
-            else:
-                yield node
-
-    def norm(value):
-        value = unicodedata.normalize("NFKD", str(value).lower())
-        return "".join(ch for ch in value if not unicodedata.combining(ch))
-
-    def event_year(event):
-        # Recognize full names and common abbreviated KBS event date fields.
-        date_keys = ("paymentdate", "paydate", "cashpaymentdate", "exrightdate",
-                     "recorddate", "eventdate", "publicdate", "date",
-                     "paymentdt", "paydt", "exdt", "recorddt", "dt")
-        for key, raw in event.items():
-            k = re.sub(r"[^a-z]", "", key.lower())
-            if raw in (None, "") or not any(token in k for token in date_keys):
-                continue
-            dt = pd.to_datetime(raw, errors="coerce", dayfirst=True)
-            if pd.notna(dt):
-                return int(dt.year)
-        # If KBS uses an unfamiliar date-field name, inspect ISO-like date values.
-        for raw in event.values():
-            if isinstance(raw, str) and re.search(r"20\d{2}[-/]\d{1,2}[-/]\d{1,2}", raw):
-                dt = pd.to_datetime(raw, errors="coerce", dayfirst=True)
-                if pd.notna(dt):
-                    return int(dt.year)
-        return None
-
-    def cash_amount(event):
-        text = " ".join(str(v) for v in event.values() if isinstance(v, (str, int, float)))
-        normalized = norm(text)
-        if any(term in normalized for term in ("co tuc bang co phieu", "co tuc co phieu",
-                "phat hanh co phieu", "thuong co phieu", "stock dividend", "share dividend")):
-            return None
-        has_dividend = "co tuc" in normalized or "dividend" in normalized
-        has_cash = any(term in normalized for term in ("tien mat", "bang tien", "cash"))
-        if not (has_dividend and has_cash):
-            return None
-
-        # Prefer explicit per-share cash amounts, including abbreviated amount fields.
-        for key, raw in event.items():
-            k = re.sub(r"[^a-z]", "", key.lower())
-            if any(token in k for token in ("cashpershare", "dividendpershare",
-                    "cashamountpershare", "cashdividendvalue", "dividendcashamount",
-                    "cashamount", "dividendamount", "cashvalue", "dividendvalue")):
-                try:
-                    amount = float(str(raw).replace(",", "").strip())
-                    if 0 < amount <= 100000:
-                        return amount
-                except (TypeError, ValueError):
-                    pass
-
-        # Explicit amounts in event descriptions, e.g. 1,000 VND/share.
-        match = re.search(r"([\d.,]+)\s*(?:dong|vnd)\s*(?:/|tren\s*)?\s*(?:co\s*phieu|cp|share)", normalized)
-        if match:
-            try:
-                amount = float(match.group(1).replace(",", "").replace(".", ""))
-                if 0 < amount <= 100000:
-                    return amount
+                rate = float(event.group(2).replace(".", "").replace(",", "."))
             except ValueError:
-                pass
-
-        # Percentage cash-dividend rate is based on par value (normally 10,000 VND).
-        match = re.search(r"([\d.,]+)\s*%", normalized)
-        if match:
-            try:
-                rate = float(match.group(1).replace(",", "."))
-                if 0 < rate <= 100:
-                    return rate * 100
-            except ValueError:
-                pass
-        return None
-
-    events = []
-    for page in range(1, 6):
-        try:
-            response = requests.get(
-                KBS_BASE + "/stockinfo/event/" + symbol,
-                params={"l": 1, "p": page, "s": 50, "eID": 2},
-                headers=KBS_HEADERS, timeout=18
-            )
-            response.raise_for_status()
-            payload = response.json()
-            page_events = list(flatten(payload))
-            if not page_events:
-                break
-            events.extend(page_events)
-            if len(page_events) < 50:
-                break
-        except Exception:
-            break
-
-    totals = {year: 0.0 for year in years}
-    for event in events:
-        year = event_year(event)
-        amount = cash_amount(event)
-        if year in years and amount is not None:
-            totals[year] += amount
-    for year in years:
-        if totals[year] > 0:
-            result[year] = totals[year] / float(current_price) * 100.0
-    return result
-
-
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_kbs_market_cap(symbol, current_price):
-    """Calculate market cap from KBS outstanding shares and current price."""
-    try:
-        response = requests.get(KBS_BASE + "/stockinfo/profile/" + symbol,
-                                params={"l": 1}, headers=KBS_HEADERS, timeout=20)
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict):
-            return None
-        shares = None
-        for key in ("KLCPLH", "outstanding_shares", "OutstandingShares", "totalShares"):
-            raw = payload.get(key)
-            if raw not in (None, ""):
-                try:
-                    shares = float(str(raw).replace(",", ""))
-                    break
-                except (TypeError, ValueError):
-                    pass
-        if shares is None or shares <= 0 or current_price is None or current_price <= 0:
-            return None
-        return float(current_price) * shares / 1_000_000_000
+                continue
+            if pd.notna(dt) and int(dt.year) in totals and 0 < rate <= 100:
+                # 1% of 10,000 VND par value = 100 VND/share.
+                totals[int(dt.year)] += rate * 100.0
+        if current_price and current_price > 0:
+            for year, cash_per_share in totals.items():
+                if cash_per_share > 0:
+                    result["yearly_yields"][year] = cash_per_share / float(current_price) * 100.0
     except Exception:
-        return None
+        pass
+    return result
 
 
 def analyze_long_base(symbol, frame):
@@ -650,7 +454,7 @@ with tab_long_base:
 
 with tab_value_dividend:
     st.header("Value + Dividend")
-    st.caption("Nguồn dữ liệu: KBS. Cổ tức tiền mặt hiển thị riêng theo từng năm 2024, 2025 và 2026; tỷ suất từng năm = tiền mặt thực trả/cổ phiếu chia giá hiện tại.")
+    st.caption("Nguồn dữ liệu: CafeF. P/E, EPS, P/B, vốn hóa và lịch sử cổ tức tiền mặt lấy từ trang thông tin từng doanh nghiệp; tỷ suất cổ tức từng năm tính theo tỷ lệ tiền mặt/cổ phiếu chia giá hiện tại.")
     f1, f2 = st.columns(2)
     with f1:
         max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
@@ -659,39 +463,26 @@ with tab_value_dividend:
 
     value_records = []
     value_items = [(symbol, frame) for symbol, frame in price_map.items() if frame is not None and not frame.empty]
-    value_progress = st.progress(0, text="Đang kiểm tra vốn hóa từ KBS…")
+    value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ CafeF…")
     with ThreadPoolExecutor(max_workers=6) as pool:
-        cap_futures = {
-            pool.submit(load_kbs_market_cap, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
+        data_futures = {
+            pool.submit(load_cafef_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
             for symbol, frame in value_items
         }
-        eligible = []
-        for done, future in enumerate(as_completed(cap_futures), start=1):
-            symbol, frame = cap_futures[future]
+        for done, future in enumerate(as_completed(data_futures), start=1):
+            symbol, frame = data_futures[future]
             try:
-                cap = future.result()
-                if cap is not None and cap > 500:
-                    eligible.append((symbol, frame, cap))
-            except Exception:
-                pass
-            value_progress.progress(done / max(len(cap_futures), 1), text=f"Đang lấy vốn hóa KBS… {done}/{len(cap_futures)} mã")
-
-    value_progress.progress(0, text=f"Đang lấy chỉ số tài chính KBS cho {len(eligible)} mã đủ vốn hóa…")
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        metric_futures = {
-            pool.submit(load_valuation_metrics, symbol): (symbol, frame, cap)
-            for symbol, frame, cap in eligible
-        }
-        for done, future in enumerate(as_completed(metric_futures), start=1):
-            symbol, frame, cap = metric_futures[future]
-            try:
-                pe, _legacy_yield, eps, pb = future.result()
+                metrics = future.result()
+                cap = metrics["market_cap"]
+                pe, eps, pb = metrics["pe"], metrics["eps"], metrics["pb"]
+                yearly_yields = metrics["yearly_yields"]
                 current_price = float(frame["Close"].iloc[-1])
+                if cap is None or cap <= 500:
+                    continue
                 if pe is None or pe <= 0 or pe > max_pe:
                     continue
                 if eps is None or eps <= 3000:
                     continue
-                yearly_yields = load_kbs_cash_dividend_yields(symbol, current_price)
                 valid_yields = [v for v in yearly_yields.values() if v is not None]
                 if not valid_yields or max(valid_yields) < min_yield:
                     continue
@@ -704,7 +495,7 @@ with tab_value_dividend:
                 })
             except Exception:
                 pass
-            value_progress.progress(done / max(len(metric_futures), 1), text=f"Đang lọc chỉ số KBS… {done}/{len(metric_futures)} mã")
+            value_progress.progress(done / max(len(data_futures), 1), text=f"Đang xử lý CafeF… {done}/{len(data_futures)} mã")
     value_progress.empty()
 
     value_screen = pd.DataFrame(value_records)
@@ -717,7 +508,7 @@ with tab_value_dividend:
     display_columns = ["Mã", "Giá", "Cổ tức tiền mặt 2024 (%)", "Cổ tức tiền mặt 2025 (%)",
                        "Cổ tức tiền mặt 2026 (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
     if value_screen.empty:
-        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc KBS chưa trả đủ dữ liệu.")
+        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc CafeF chưa trả đủ dữ liệu.")
     else:
         st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
         st.download_button(
@@ -734,5 +525,5 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do KBS cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 1 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
-    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy sự kiện cổ tức tiền mặt từ KBS, tách riêng từng năm 2024–2026; năm không có dữ liệu hiển thị trống, không tự suy diễn.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B, vốn hóa và sự kiện cổ tức tiền mặt từ CafeF; năm không có dữ liệu hiển thị trống, không tự suy diễn.
     """)
