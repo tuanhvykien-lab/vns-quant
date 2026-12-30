@@ -22,7 +22,7 @@ def _kbs_json(url, params=None):
     response.raise_for_status()
     return response.json()
 
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+@st.cache_data(ttl=30 * 60, show_spinner=False)
 def load_market_universe():
     """Load listed stocks from KBS exchange-group endpoints; no non-KBS/sample fallback."""
     boards = ("HOSE", "HNX", "UPCOM")
@@ -74,7 +74,7 @@ def load_market_universe():
         except Exception as exc:
             errors.append(f"{board}: {type(exc).__name__}: {exc}")
 
-    if not any(grouped.values()):
+    if any(not grouped[b] for b in boards):
         try:
             payload = _kbs_json(KBS_BASE + "/stock/search/data")
             rows = payload.get("data", payload) if isinstance(payload, dict) else payload
