@@ -509,10 +509,15 @@ with tab_trend:
                 ascending=[False, False]
             ).reset_index(drop=True)
             st.metric("Số cổ phiếu đạt Trend Following", len(trend_results))
-            st.dataframe(trend_results, use_container_width=True, hide_index=True)
+            # Keep the VN-Index relative-strength filter internally, but hide its two comparison columns.
+            trend_display = trend_results.drop(
+                columns=["VN-Index 60 phiên (%)", "Vượt VN-Index (điểm %)"],
+                errors="ignore"
+            )
+            st.dataframe(trend_display, use_container_width=True, hide_index=True)
             st.download_button(
                 "Tải danh sách Trend Following CSV",
-                trend_results.to_csv(index=False).encode("utf-8-sig"),
+                trend_display.to_csv(index=False).encode("utf-8-sig"),
                 "vns_quant_trend_following.csv",
                 "text/csv"
             )
