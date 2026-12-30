@@ -291,6 +291,61 @@ def load_valuation_metrics(symbol):
 
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+def load_roe_ttm(symbol):
+    """Read the latest trailing-four-quarter ROE ratio from KBS finance information."""
+    params = {
+        "type": "CSTC", "termtype": 1, "termType": 1, "code": symbol,
+        "page": 1, "pageSize": 100, "unit": 1000000000, "languageid": 1,
+    }
+    response = requests.get(
+        KBS_BASE + "/stock/finance-info/" + symbol,
+        params=params, headers=KBS_HEADERS, timeout=20
+    )
+    response.raise_for_status()
+    payload = response.json()
+    content = payload.get("Content", payload.get("content", {})) if isinstance(payload, dict) else {}
+    rows = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if any(str(key).lower() in ("name", "nameen") for key in node):
+                rows.append(node)
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+    walk(content)
+
+    for row in rows:
+        label = " ".join(str(row.get(k, "")) for k in
+                         ("Name", "name", "NameEn", "nameEn", "ReportComponentName"))
+        label = unicodedata.normalize("NFKD", label.lower())
+        label = "".join(ch for ch in label if not unicodedata.combining(ch))
+        compact = "".join(ch for ch in label if ch.isalnum() or ch in "/%")
+        is_roe = (
+            compact == "roe" or "returnonequity" in compact or
+            "tysuatloinhuantrenvonchusohuu" in compact or
+            "loinhuantrenvonchusohuu" in compact
+        )
+        if not is_roe:
+            continue
+        for i in range(1, 9):
+            raw = row.get(f"Value{i}", row.get(f"value{i}"))
+            if raw is None or raw == "":
+                continue
+            try:
+                value = float(str(raw).replace(",", "").strip())
+                if np.isfinite(value):
+                    # KBS may return either a decimal ratio (0.15) or a percent (15).
+                    return value * 100 if abs(value) <= 1 else value
+            except (TypeError, ValueError):
+                continue
+    return np.nan
+
+
+@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_analystbro_valuation():
     """Fetch the HOSE valuation table published by AnalystBro."""
     url = "https://analystbro.net/markets/HOSE/stocks/valuation"
@@ -578,11 +633,13 @@ with tab_value_dividend:
         with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
             valuation_table = load_analystbro_valuation()
         st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
-        f1, f2 = st.columns(2)
+        f1, f2, f3 = st.columns(3)
         with f1:
             max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
         with f2:
             min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
+        with f3:
+            min_roe = st.slider("ROE 4 quý gần nhất tối thiểu (%)", min_value=0.0, max_value=40.0, value=10.0, step=1.0, key="value_min_roe")
         if "Vốn hóa (tỷ)" not in valuation_table.columns:
             raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
 
@@ -598,12 +655,33 @@ with tab_value_dividend:
             & value_screen["Tỷ suất cổ tức (%)"].notna()
             & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
         ]
+        # Fetch ROE only for candidates that pass the other Value + Dividend filters.
+        if not value_screen.empty:
+            roe_values = {}
+            roe_progress = st.progress(0, text="Đang tải ROE 4 quý gần nhất…")
+            roe_symbols = value_screen["Mã"].tolist()
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                roe_futures = {pool.submit(load_roe_ttm, symbol): symbol for symbol in roe_symbols}
+                for done, future in enumerate(as_completed(roe_futures), start=1):
+                    symbol = roe_futures[future]
+                    try:
+                        roe_values[symbol] = future.result()
+                    except Exception:
+                        roe_values[symbol] = np.nan
+                    roe_progress.progress(done / len(roe_symbols), text=f"Đang lấy ROE… {done}/{len(roe_symbols)} mã")
+            roe_progress.empty()
+            value_screen["ROE 4 quý gần nhất (%)"] = value_screen["Mã"].map(roe_values)
+            value_screen = value_screen[
+                value_screen["ROE 4 quý gần nhất (%)"].notna()
+                & (value_screen["ROE 4 quý gần nhất (%)"] >= min_roe)
+            ]
+
         value_screen = value_screen.sort_values(
             ["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
         display_columns = [
-            col for col in ["Mã", "Giá", "Tỷ suất cổ tức (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
+            col for col in ["Mã", "Giá", "Tỷ suất cổ tức (%)", "ROE 4 quý gần nhất (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
             if col in value_screen.columns
         ]
         if value_screen.empty:
