@@ -310,139 +310,6 @@ def analyze_long_base(symbol, frame):
 
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def load_vnindex_close():
-    """Load VN-Index from KBS public index candles first, Yahoo Finance as fallback."""
-    end_date = pd.Timestamp.now().normalize()
-    start_date = end_date - pd.Timedelta(days=900)
-    params = {
-        "sdate": start_date.strftime("%d-%m-%Y"),
-        "edate": end_date.strftime("%d-%m-%Y"),
-    }
-
-    # KBS supports historical index candles at /index/VNINDEX/data_day.
-    try:
-        response = requests.get(
-            KBS_BASE + "/index/VNINDEX/data_day",
-            params=params, headers=KBS_HEADERS, timeout=25
-        )
-        response.raise_for_status()
-        payload = response.json()
-        rows = payload.get("data_day", payload.get("data", [])) if isinstance(payload, dict) else payload
-        if rows:
-            frame = pd.DataFrame(rows)
-            if "t" in frame.columns and "c" in frame.columns:
-                frame["Date"] = pd.to_datetime(frame["t"], errors="coerce")
-                frame["Close"] = pd.to_numeric(frame["c"], errors="coerce")
-                series = frame.dropna(subset=["Date", "Close"]).set_index("Date")["Close"].sort_index()
-                if len(series) >= 65:
-                    return series
-    except Exception:
-        pass
-
-    # Fallback to Yahoo Finance if KBS is temporarily unavailable.
-    try:
-        raw = yf.download(
-            "^VNINDEX", period="3y", interval="1d", auto_adjust=True,
-            progress=False, threads=False, timeout=30
-        )
-        if raw is None or raw.empty:
-            return pd.Series(dtype=float)
-        if isinstance(raw.columns, pd.MultiIndex):
-            if "Close" not in raw.columns.get_level_values(0):
-                return pd.Series(dtype=float)
-            close = raw["Close"]
-            if isinstance(close, pd.DataFrame):
-                close = close.iloc[:, 0]
-        else:
-            if "Close" not in raw.columns:
-                return pd.Series(dtype=float)
-            close = raw["Close"]
-        close = pd.to_numeric(close, errors="coerce").dropna()
-        close.index = pd.to_datetime(close.index).tz_localize(None)
-        return close.sort_index()
-    except Exception:
-        return pd.Series(dtype=float)
-
-
-def analyze_trend_following(symbol, frame, vnindex_close):
-    """Find established uptrends using price/MA alignment, momentum, RS and liquidity."""
-    if frame is None or len(frame) < 220 or vnindex_close is None or len(vnindex_close) < 65:
-        return None
-    data = frame.copy().sort_index()
-    for col in ("Close", "Volume"):
-        if col not in data.columns:
-            return None
-        data[col] = pd.to_numeric(data[col], errors="coerce")
-    data = data.dropna(subset=["Close", "Volume"])
-    if len(data) < 220:
-        return None
-
-    close = data["Close"]
-    ma50 = close.rolling(50).mean()
-    ma200 = close.rolling(200).mean()
-    current_price = float(close.iloc[-1])
-    current_ma50 = float(ma50.iloc[-1]) if pd.notna(ma50.iloc[-1]) else np.nan
-    current_ma200 = float(ma200.iloc[-1]) if pd.notna(ma200.iloc[-1]) else np.nan
-    if not np.isfinite(current_ma50) or not np.isfinite(current_ma200):
-        return None
-    if not (current_price > current_ma50 > current_ma200):
-        return None
-
-    # MA200 must be rising over approximately two trading months (42 sessions).
-    if pd.isna(ma200.iloc[-43]) or float(ma200.iloc[-43]) <= 0:
-        return None
-    ma200_change = (current_ma200 / float(ma200.iloc[-43]) - 1.0) * 100.0
-    if ma200_change <= 0:
-        return None
-
-    # Require at least +15% price performance over 60 trading sessions.
-    if float(close.iloc[-61]) <= 0:
-        return None
-    return_60 = (current_price / float(close.iloc[-61]) - 1.0) * 100.0
-    if return_60 < 15.0:
-        return None
-
-    # Stock must outperform VN-Index over the same 60-session window.
-    benchmark = vnindex_close.dropna()
-    aligned = pd.concat(
-        [close.rename("stock"), benchmark.rename("vnindex")],
-        axis=1, join="inner"
-    ).dropna()
-    if len(aligned) < 61:
-        return None
-    stock_return = (float(aligned["stock"].iloc[-1]) / float(aligned["stock"].iloc[-61]) - 1.0) * 100.0
-    index_return = (float(aligned["vnindex"].iloc[-1]) / float(aligned["vnindex"].iloc[-61]) - 1.0) * 100.0
-    if stock_return <= index_return:
-        return None
-
-    distance_ma50 = (current_price / current_ma50 - 1.0) * 100.0
-    if distance_ma50 > 15.0:
-        return None
-
-    avg_turnover_20 = float((close * data["Volume"]).tail(20).mean())
-    if avg_turnover_20 < 2_000_000_000:
-        return None
-
-    pe, dividend_yield = load_valuation_metrics(symbol)
-    return {
-        "Mã": symbol,
-        "P/E": pe,
-        "Tỷ suất cổ tức": (
-            f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
-            if dividend_yield is not None else ""
-        ),
-        "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
-        "Giá hiện tại": current_price,
-        "MA50": current_ma50,
-        "MA200": current_ma200,
-        "MA200 tăng 2 tháng (%)": ma200_change,
-        "Tăng giá 60 phiên (%)": return_60,
-        "VN-Index 60 phiên (%)": index_return,
-        "Vượt VN-Index (điểm %)": stock_return - index_return,
-        "Cách MA50 (%)": distance_ma50,
-        "GTGD TB20 (tỷ)": avg_turnover_20 / 1e9,
-    }
 
 st.title("🚀 VNS Quant – Long Base")
 st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng.")
@@ -481,155 +348,73 @@ m3.metric("Tổng mã 3 sàn", len(UNIVERSE))
 
 tab_long_base, tab_trend = st.tabs(["Long Base", "Trend Following"])
 
-with tab_long_base:
-    long_base_records = []
-    lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
-    lb_items = list(price_map.items())
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        lb_futures = {pool.submit(analyze_long_base, symbol, frame): symbol for symbol, frame in lb_items}
-        for done, future in enumerate(as_completed(lb_futures), start=1):
-            try:
-                item = future.result()
-                if item is not None:
-                    long_base_records.append(item)
-            except Exception as exc:
-                st.warning(f"Lỗi phân tích Long Base {lb_futures[future]}: {exc}")
-            lb_progress.progress(done / max(len(lb_items), 1), text=f"Đang kiểm tra nền… {done}/{len(lb_items)} mã")
-    lb_progress.empty()
-
-    long_base_results = pd.DataFrame(long_base_records)
-    if long_base_results.empty:
-        st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
-    else:
-        long_base_results = long_base_results.sort_values(
-            ["GTGD TB20 (tỷ)", "Biên độ nền (%)"],
-            ascending=[False, True]
-        ).reset_index(drop=True)
-        st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
-        st.dataframe(long_base_results[[
-            "Mã", "P/E", "Tỷ suất cổ tức", "Giá hiện tại", "MA50 hiện tại",
-            "Breakout 5 phiên"
-        ]].round(2), use_container_width=True, hide_index=True)
-        st.download_button(
-            "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
-            long_base_results.to_csv(index=False).encode("utf-8-sig"),
-            "vns_quant_long_base.csv",
-            "text/csv"
-        )
-        chart_symbols = long_base_results["Mã"].tolist()
-        lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
-        lb_frame = price_map[lb_selected].copy()
-        lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
-        lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
-        lb_frame = lb_frame.tail(130).copy()
+st.header("Long Base")
+long_base_records = []
+lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
+lb_items = list(price_map.items())
+with ThreadPoolExecutor(max_workers=8) as pool:
+    lb_futures = {pool.submit(analyze_long_base, symbol, frame): symbol for symbol, frame in lb_items}
+    for done, future in enumerate(as_completed(lb_futures), start=1):
         try:
-            import plotly.graph_objects as go
-            lb_fig = go.Figure()
-            lb_fig.add_trace(go.Candlestick(
-                x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
-                low=lb_frame["Low"], close=lb_frame["Close"], name="Giá",
-                increasing_line_width=0.5, decreasing_line_width=0.5,
-                whiskerwidth=0.3
-            ))
-            lb_fig.add_trace(go.Scatter(
-                x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50",
-                line=dict(width=0.8)
-            ))
-            lb_fig.add_trace(go.Scatter(
-                x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
-                line=dict(width=0.8)
-            ))
-            lb_fig.update_layout(
-                title=f"{lb_selected} – Nền tích lũy", height=310,
-                xaxis_rangeslider_visible=False, hovermode="x unified",
-                xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
-                hoverlabel=dict(namelength=-1)
-            )
-            st.plotly_chart(lb_fig, use_container_width=True)
+            item = future.result()
+            if item is not None:
+                long_base_records.append(item)
         except Exception as exc:
-            st.warning(f"Không thể vẽ biểu đồ: {exc}")
+            st.warning(f"Lỗi phân tích Long Base {lb_futures[future]}: {exc}")
+        lb_progress.progress(done / max(len(lb_items), 1), text=f"Đang kiểm tra nền… {done}/{len(lb_items)} mã")
+lb_progress.empty()
 
-with tab_trend:
-    st.subheader("Trend Following – Xu hướng tăng")
-    st.caption("giá > MA50 > MA200; MA200 tăng trong khoảng 2 tháng; giá tăng ít nhất 15% trong 60 phiên; mạnh hơn VN-Index; cách MA50 không quá 15%; GTGD TB20 tối thiểu 2 tỷ đồng/ngày.")
-    vnindex_close = load_vnindex_close()
-    if vnindex_close.empty:
-        st.warning("Không tải được dữ liệu VN-Index từ Yahoo Finance nên chưa thể xác nhận điều kiện mạnh hơn VN-Index. Bộ lọc Trend Following tạm dừng để tránh trả kết quả thiếu tiêu chí.")
-    else:
-        trend_records = []
-        trend_progress = st.progress(0, text="Đang quét xu hướng tăng…")
-        trend_items = list(price_map.items())
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            trend_futures = {
-                pool.submit(analyze_trend_following, symbol, frame, vnindex_close): symbol
-                for symbol, frame in trend_items
-            }
-            for done, future in enumerate(as_completed(trend_futures), start=1):
-                try:
-                    item = future.result()
-                    if item is not None:
-                        trend_records.append(item)
-                except Exception as exc:
-                    st.warning(f"Lỗi phân tích Trend Following {trend_futures[future]}: {exc}")
-                trend_progress.progress(done / max(len(trend_items), 1), text=f"Đang kiểm tra xu hướng… {done}/{len(trend_items)} mã")
-        trend_progress.empty()
-
-        trend_results = pd.DataFrame(trend_records)
-        if trend_results.empty:
-            st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện Trend Following.")
-        else:
-            trend_results = trend_results.sort_values(
-                ["Vượt VN-Index (điểm %)", "Tăng giá 60 phiên (%)"],
-                ascending=[False, False]
-            ).reset_index(drop=True)
-            st.metric("Số cổ phiếu đạt Trend Following", len(trend_results))
-            # Keep the VN-Index relative-strength filter internally, but hide its two comparison columns.
-            trend_display = trend_results.drop(
-                columns=[
-                    "VN-Index 60 phiên (%)", "Vượt VN-Index (điểm %)",
-                    "Ngày dữ liệu", "GTGD TB20 (tỷ)"
-                ],
-                errors="ignore"
-            )
-            st.dataframe(trend_display, use_container_width=True, hide_index=True)
-            st.download_button(
-                "Tải danh sách Trend Following CSV",
-                trend_display.to_csv(index=False).encode("utf-8-sig"),
-                "vns_quant_trend_following.csv",
-                "text/csv"
-            )
-            trend_symbols = trend_results["Mã"].tolist()
-            trend_selected = st.selectbox("Xem biểu đồ Trend Following", trend_symbols, key="trend_chart_symbol")
-            trend_frame = price_map[trend_selected].copy()
-            trend_frame["MA50"] = trend_frame["Close"].rolling(50).mean()
-            trend_frame["MA200"] = trend_frame["Close"].rolling(200).mean()
-            trend_frame = trend_frame.tail(130).copy()
-            try:
-                import plotly.graph_objects as go
-                trend_fig = go.Figure()
-                trend_fig.add_trace(go.Candlestick(
-                    x=trend_frame.index, open=trend_frame["Open"], high=trend_frame["High"],
-                    low=trend_frame["Low"], close=trend_frame["Close"], name="Giá",
-                    increasing_line_width=0.5, decreasing_line_width=0.5,
-                    whiskerwidth=0.3
-                ))
-                trend_fig.add_trace(go.Scatter(
-                    x=trend_frame.index, y=trend_frame["MA50"], mode="lines", name="MA50",
-                    line=dict(width=0.8)
-                ))
-                trend_fig.add_trace(go.Scatter(
-                    x=trend_frame.index, y=trend_frame["MA200"], mode="lines", name="MA200",
-                    line=dict(width=0.8)
-                ))
-                trend_fig.update_layout(
-                    title=f"{trend_selected} – Trend Following", height=310,
-                    xaxis_rangeslider_visible=False, hovermode="x unified",
-                    xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
-                    hoverlabel=dict(namelength=-1)
-                )
-                st.plotly_chart(trend_fig, use_container_width=True)
-            except Exception as exc:
-                st.warning(f"Không thể vẽ biểu đồ: {exc}")
+long_base_results = pd.DataFrame(long_base_records)
+if long_base_results.empty:
+    st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
+else:
+    long_base_results = long_base_results.sort_values(
+        ["GTGD TB20 (tỷ)", "Biên độ nền (%)"],
+        ascending=[False, True]
+    ).reset_index(drop=True)
+    st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
+    st.dataframe(long_base_results[[
+        "Mã", "P/E", "Tỷ suất cổ tức", "Giá hiện tại", "MA50 hiện tại",
+        "Breakout 5 phiên"
+    ]].round(2), use_container_width=True, hide_index=True)
+    st.download_button(
+        "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
+        long_base_results.to_csv(index=False).encode("utf-8-sig"),
+        "vns_quant_long_base.csv",
+        "text/csv"
+    )
+    chart_symbols = long_base_results["Mã"].tolist()
+    lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
+    lb_frame = price_map[lb_selected].copy()
+    lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
+    lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
+    lb_frame = lb_frame.tail(130).copy()
+    try:
+        import plotly.graph_objects as go
+        lb_fig = go.Figure()
+        lb_fig.add_trace(go.Candlestick(
+            x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
+            low=lb_frame["Low"], close=lb_frame["Close"], name="Giá",
+            increasing_line_width=0.5, decreasing_line_width=0.5,
+            whiskerwidth=0.3
+        ))
+        lb_fig.add_trace(go.Scatter(
+            x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50",
+            line=dict(width=0.8)
+        ))
+        lb_fig.add_trace(go.Scatter(
+            x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
+            line=dict(width=0.8)
+        ))
+        lb_fig.update_layout(
+            title=f"{lb_selected} – Nền tích lũy", height=310,
+            xaxis_rangeslider_visible=False, hovermode="x unified",
+            xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
+            hoverlabel=dict(namelength=-1)
+        )
+        st.plotly_chart(lb_fig, use_container_width=True)
+    except Exception as exc:
+        st.warning(f"Không thể vẽ biểu đồ: {exc}")
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
@@ -640,15 +425,4 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
     - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.
-    """)
-
-with st.expander("Phương pháp lọc Trend Following"):
-    st.markdown("""
-- Giá đóng cửa > MA50 > MA200.
-- MA200 tăng so với 42 phiên trước đó (xấp xỉ 2 tháng giao dịch).
-- Giá tăng tối thiểu 15% trong 60 phiên gần nhất.
-- Mức tăng 60 phiên của cổ phiếu phải cao hơn VN-Index trong cùng giai đoạn.
-- Giá hiện tại cách MA50 không quá 15%.
-- Giá trị giao dịch trung bình 20 phiên gần nhất tối thiểu 2 tỷ đồng/ngày.
-- Điều kiện Trend Following độc lập; không thay đổi bộ lọc Long Base.
     """)
