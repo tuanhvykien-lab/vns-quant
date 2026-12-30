@@ -306,9 +306,10 @@ else:
     )
     chart_symbols = long_base_results["Mã"].tolist()
     lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
-    lb_frame = price_map[lb_selected].tail(130).copy()
+    lb_frame = price_map[lb_selected].copy()
     lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
     lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
+    lb_frame = lb_frame.tail(130).copy()
     try:
         import plotly.graph_objects as go
         lb_fig = go.Figure()
