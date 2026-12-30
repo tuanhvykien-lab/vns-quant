@@ -292,56 +292,60 @@ def load_valuation_metrics(symbol):
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_roe_ttm(symbol):
-    """Read the latest trailing-four-quarter ROE ratio from KBS finance information."""
-    params = {
-        "type": "CSTC", "termtype": 1, "termType": 1, "code": symbol,
-        "page": 1, "pageSize": 100, "unit": 1000000000, "languageid": 1,
-    }
-    response = requests.get(
-        KBS_BASE + "/stock/finance-info/" + symbol,
-        params=params, headers=KBS_HEADERS, timeout=20
-    )
-    response.raise_for_status()
-    payload = response.json()
-    content = payload.get("Content", payload.get("content", {})) if isinstance(payload, dict) else {}
-    rows = []
+    """Read the latest quarterly ROE ratio from KBS, preferring quarterly data."""
+    for term_type in (2, 1):
+        try:
+            params = {
+                "type": "CSTC", "termtype": term_type, "termType": term_type, "code": symbol,
+                "page": 1, "pageSize": 100, "unit": 1000000000, "languageid": 1,
+            }
+            response = requests.get(
+                KBS_BASE + "/stock/finance-info/" + symbol,
+                params=params, headers=KBS_HEADERS, timeout=20
+            )
+            response.raise_for_status()
+            payload = response.json()
+            content = payload.get("Content", payload.get("content", {})) if isinstance(payload, dict) else {}
+            rows = []
 
-    def walk(node):
-        if isinstance(node, dict):
-            if any(str(key).lower() in ("name", "nameen") for key in node):
-                rows.append(node)
-            for value in node.values():
-                if isinstance(value, (dict, list)):
-                    walk(value)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-    walk(content)
+            def walk(node):
+                if isinstance(node, dict):
+                    if any(str(key).lower() in ("name", "nameen") for key in node):
+                        rows.append(node)
+                    for value in node.values():
+                        if isinstance(value, (dict, list)):
+                            walk(value)
+                elif isinstance(node, list):
+                    for item in node:
+                        walk(item)
+            walk(content)
 
-    for row in rows:
-        label = " ".join(str(row.get(k, "")) for k in
-                         ("Name", "name", "NameEn", "nameEn", "ReportComponentName"))
-        label = unicodedata.normalize("NFKD", label.lower())
-        label = "".join(ch for ch in label if not unicodedata.combining(ch))
-        compact = "".join(ch for ch in label if ch.isalnum() or ch in "/%")
-        is_roe = (
-            compact == "roe" or "returnonequity" in compact or
-            "tysuatloinhuantrenvonchusohuu" in compact or
-            "loinhuantrenvonchusohuu" in compact
-        )
-        if not is_roe:
+            for row in rows:
+                label = " ".join(str(row.get(k, "")) for k in
+                                 ("Name", "name", "NameEn", "nameEn", "ReportComponentName"))
+                label = unicodedata.normalize("NFKD", label.lower())
+                label = "".join(ch for ch in label if not unicodedata.combining(ch))
+                compact = "".join(ch for ch in label if ch.isalnum() or ch in "/%")
+                is_roe = (
+                    compact == "roe" or "returnonequity" in compact or
+                    "tysuatloinhuantrenvonchusohuu" in compact or
+                    "loinhuantrenvonchusohuu" in compact
+                )
+                if not is_roe:
+                    continue
+                for i in range(1, 9):
+                    raw = row.get(f"Value{i}", row.get(f"value{i}"))
+                    if raw is None or raw == "":
+                        continue
+                    try:
+                        value = float(str(raw).replace(",", "").strip())
+                        if np.isfinite(value):
+                            # KBS may return either a decimal ratio (0.15) or a percent (15).
+                            return value * 100 if abs(value) <= 1 else value
+                    except (TypeError, ValueError):
+                        continue
+        except Exception:
             continue
-        for i in range(1, 9):
-            raw = row.get(f"Value{i}", row.get(f"value{i}"))
-            if raw is None or raw == "":
-                continue
-            try:
-                value = float(str(raw).replace(",", "").strip())
-                if np.isfinite(value):
-                    # KBS may return either a decimal ratio (0.15) or a percent (15).
-                    return value * 100 if abs(value) <= 1 else value
-            except (TypeError, ValueError):
-                continue
     return np.nan
 
 
