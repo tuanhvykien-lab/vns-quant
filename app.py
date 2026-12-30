@@ -421,8 +421,11 @@ def analyze_trend_following(symbol, frame, vnindex_close):
     if avg_turnover_20 < 2_000_000_000:
         return None
 
+    pe, dividend_yield = load_valuation_metrics(symbol)
     return {
         "Mã": symbol,
+        "P/E": pe,
+        "Tỷ suất cổ tức (%)": dividend_yield,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": current_price,
         "MA50": current_ma50,
