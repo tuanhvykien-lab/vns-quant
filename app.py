@@ -554,7 +554,7 @@ else:
         ].iloc[0])
         lb_fig.add_hline(
             y=pivot_level, line_dash="dash", line_width=1.5,
-            line_color="#E74C3C",
+            line_color="#FFD700",
             annotation_text=f"ĐƯỜNG BO: {pivot_level:,.0f}",
             annotation_position="top left"
         )
