@@ -568,6 +568,8 @@ try:
         & value_screen["P/E"].notna()
         & (value_screen["P/E"] > 0)
         & (value_screen["P/E"] <= max_pe)
+        & value_screen["EPS"].notna()
+        & (value_screen["EPS"] > 3)
         & value_screen["P/B"].notna()
         & (value_screen["P/B"] > 0)
         & (value_screen["P/B"] <= max_pb)
