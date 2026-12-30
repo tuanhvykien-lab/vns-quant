@@ -215,13 +215,6 @@ def analyze_long_base(symbol, frame):
     if not 0.0 <= ma50_change <= 3.0:
         return None
 
-    volume = base["Volume"]
-    first20_volume = float(volume.head(20).mean())
-    last20_volume = float(volume.tail(20).mean())
-    if first20_volume <= 0 or last20_volume > first20_volume:
-        return None
-    volume_dryup = (1.0 - last20_volume / first20_volume) * 100.0
-
     # Average daily traded value over the latest 20 sessions, not a single day.
     turnover = data["Close"] * data["Volume"]
     avg_turnover_20 = float(turnover.tail(20).mean())
@@ -235,14 +228,13 @@ def analyze_long_base(symbol, frame):
         "MA50 hiện tại": float(ma50.iloc[-1]),
         "Biên độ nền (%)": base_range,
         "MA50 thay đổi 21 phiên (%)": ma50_change,
-        "Khối lượng giảm (%)": volume_dryup,
         "GTGD TB20 (tỷ)": avg_turnover_20 / 1e9,
         "Số phiên nền": 63,
     }
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá hiện tại nằm trên MA50 và MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, khối lượng cạn dần và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
+st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá hiện tại nằm trên MA50 và MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -297,14 +289,14 @@ if long_base_results.empty:
     st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
 else:
     long_base_results = long_base_results.sort_values(
-        ["GTGD TB20 (tỷ)", "Khối lượng giảm (%)", "Biên độ nền (%)"],
-        ascending=[False, False, True]
+        ["GTGD TB20 (tỷ)", "Biên độ nền (%)"],
+        ascending=[False, True]
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
     st.dataframe(long_base_results[[
         "Mã", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
         "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
-        "Khối lượng giảm (%)", "GTGD TB20 (tỷ)"
+        "GTGD TB20 (tỷ)"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
@@ -339,7 +331,6 @@ with st.expander("Phương pháp lọc nền tích lũy"):
 - Quét cả 3 sàn: HOSE, HNX và UPCoM.
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.\n    - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
-    - Khối lượng trung bình 20 phiên cuối nền không cao hơn 20 phiên đầu nền.
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Không kiểm tra, đo lường hoặc phân loại breakout.
     """)
