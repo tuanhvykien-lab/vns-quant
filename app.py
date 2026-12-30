@@ -594,11 +594,15 @@ with tab_value_dividend:
                 valid_yields = [v for v in yearly_yields.values() if v is not None]
                 if not valid_yields or max(valid_yields) < min_yield:
                     continue
+                yearly_cash = metrics["yearly_cash"]
                 value_records.append({
                     "Mã": symbol, "Giá": current_price,
-                    "Cổ tức tiền mặt 2024 (%)": yearly_yields[2024],
-                    "Cổ tức tiền mặt 2025 (%)": yearly_yields[2025],
-                    "Cổ tức tiền mặt 2026 (%)": yearly_yields[2026],
+                    "Cổ tức 2024": (f"{yearly_cash[2024]:,.0f} đ / {yearly_yields[2024]:.2f}%" if yearly_cash[2024] is not None and yearly_yields[2024] is not None else "—"),
+                    "Cổ tức 2025": (f"{yearly_cash[2025]:,.0f} đ / {yearly_yields[2025]:.2f}%" if yearly_cash[2025] is not None and yearly_yields[2025] is not None else "—"),
+                    "Cổ tức 2026": (f"{yearly_cash[2026]:,.0f} đ / {yearly_yields[2026]:.2f}%" if yearly_cash[2026] is not None and yearly_yields[2026] is not None else "—"),
+                    "_Tỷ suất 2024": yearly_yields[2024],
+                    "_Tỷ suất 2025": yearly_yields[2025],
+                    "_Tỷ suất 2026": yearly_yields[2026],
                     "Vốn hóa (tỷ)": cap, "P/E": pe, "P/B": pb, "EPS": eps,
                 })
             except Exception:
@@ -608,10 +612,12 @@ with tab_value_dividend:
 
     value_screen = pd.DataFrame(value_records)
     if not value_screen.empty:
-        value_screen["_Cổ tức cao nhất"] = value_screen[[
-            "Cổ tức tiền mặt 2024 (%)", "Cổ tức tiền mặt 2025 (%)", "Cổ tức tiền mặt 2026 (%)"
-        ]].max(axis=1, skipna=True)
-        value_screen = value_screen.sort_values(["_Cổ tức cao nhất", "P/E"], ascending=[False, True]).drop(columns=["_Cổ tức cao nhất"]).reset_index(drop=True)
+        value_screen["_Cổ tức cao nhất"] = value_screen[
+            ["_Tỷ suất 2024", "_Tỷ suất 2025", "_Tỷ suất 2026"]
+        ].max(axis=1, skipna=True)
+        value_screen = value_screen.sort_values(
+            ["_Cổ tức cao nhất", "P/E"], ascending=[False, True]
+        ).drop(columns=["_Cổ tức cao nhất"]).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
     with st.expander("Kiểm tra nguồn dữ liệu mẫu: VNM, PAN, PHR"):
         sample_rows = []
@@ -633,8 +639,8 @@ with tab_value_dividend:
             st.dataframe(pd.DataFrame(sample_rows).round(2), use_container_width=True, hide_index=True)
         else:
             st.caption("Chưa có dữ liệu giá của VNM, PAN hoặc PHR để đối chiếu.")
-    display_columns = ["Mã", "Giá", "Cổ tức tiền mặt 2024 (%)", "Cổ tức tiền mặt 2025 (%)",
-                       "Cổ tức tiền mặt 2026 (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
+    display_columns = ["Mã", "Giá", "Cổ tức 2024", "Cổ tức 2025",
+                       "Cổ tức 2026", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
     if value_screen.empty:
         st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/KBS chưa trả đủ dữ liệu.")
     else:
@@ -643,9 +649,9 @@ with tab_value_dividend:
             use_container_width=True,
             hide_index=True,
             column_config={
-                "Cổ tức tiền mặt 2024 (%)": st.column_config.NumberColumn(label="Cổ tức tiền 2024", width="small", format="%.2f"),
-                "Cổ tức tiền mặt 2025 (%)": st.column_config.NumberColumn(label="Cổ tức tiền 2025", width="small", format="%.2f"),
-                "Cổ tức tiền mặt 2026 (%)": st.column_config.NumberColumn(label="Cổ tức tiền 2026", width="small", format="%.2f"),
+                "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width="small"),
+                "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width="small"),
+                "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width="small"),
             }
         )
         st.download_button(
