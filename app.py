@@ -597,9 +597,9 @@ with tab_value_dividend:
                 yearly_cash = metrics["yearly_cash"]
                 value_records.append({
                     "Mã": symbol, "Giá": current_price,
-                    "Cổ tức 2024": (f"{yearly_cash[2024]:,.0f} đ" if yearly_cash[2024] is not None else "—"),
-                    "Cổ tức 2025": (f"{yearly_cash[2025]:,.0f} đ" if yearly_cash[2025] is not None else "—"),
-                    "Cổ tức 2026": (f"{yearly_cash[2026]:,.0f} đ" if yearly_cash[2026] is not None else "—"),
+                    "Cổ tức 2024": (f"{yearly_cash[2024]:,.0f}" if yearly_cash[2024] is not None else "—"),
+                    "Cổ tức 2025": (f"{yearly_cash[2025]:,.0f}" if yearly_cash[2025] is not None else "—"),
+                    "Cổ tức 2026": (f"{yearly_cash[2026]:,.0f}" if yearly_cash[2026] is not None else "—"),
                     "_Tỷ suất 2024": yearly_yields[2024],
                     "_Tỷ suất 2025": yearly_yields[2025],
                     "_Tỷ suất 2026": yearly_yields[2026],
