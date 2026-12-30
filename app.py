@@ -499,8 +499,7 @@ else:
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
     st.dataframe(long_base_results[[
-        "Mã", "P/E", "EPS", "Tỷ suất cổ tức", "Giá hiện tại", "MA50 hiện tại",
-        "Breakout 5 phiên"
+        "Mã", "Giá hiện tại", "MA50 hiện tại", "Breakout 5 phiên"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
