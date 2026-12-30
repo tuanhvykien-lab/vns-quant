@@ -581,7 +581,7 @@ try:
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
     display_columns = [
-        col for col in ["Mã", "Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "EPS", "Tỷ suất cổ tức (%)", "Payout ratio (%)"]
+        col for col in ["Mã", "Giá", "Tỷ suất cổ tức (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
         if col in value_screen.columns
     ]
     if value_screen.empty:
