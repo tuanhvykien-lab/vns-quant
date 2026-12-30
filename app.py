@@ -543,7 +543,7 @@ else:
 
 st.divider()
 st.header("Value + Dividend")
-st.caption("Bộ lọc độc lập, chỉ dùng dữ liệu định giá HOSE từ AnalystBro; EPS yêu cầu > 3.000 đồng/cổ phiếu; không thay đổi tiêu chí Long Base.")
+st.caption("Bộ lọc độc lập từ AnalystBro; chỉ xét tỷ suất cổ tức tiền mặt, không tính cổ tức bằng cổ phiếu; EPS > 3.000 đồng/cổ phiếu; không thay đổi Long Base.")
 try:
     with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
         valuation_table = load_analystbro_valuation()
@@ -552,7 +552,7 @@ try:
     with f1:
         max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=30.0, value=12.0, step=0.5, key="value_max_pe")
     with f2:
-        min_yield = st.slider("Cổ tức tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
+        min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
     if "Vốn hóa (tỷ)" not in valuation_table.columns:
         raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
 
