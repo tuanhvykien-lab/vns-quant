@@ -347,8 +347,6 @@ m2.metric("Thiếu dữ liệu", len(failed))
 m3.metric("Tổng mã 3 sàn", len(UNIVERSE))
 
 st.header("Long Base")
-
-st.header("Long Base")
 long_base_records = []
 lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
 lb_items = list(price_map.items())
