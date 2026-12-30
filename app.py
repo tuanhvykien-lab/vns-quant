@@ -294,7 +294,10 @@ def analyze_long_base(symbol, frame):
     return {
         "Mã": symbol,
         "P/E": pe,
-        "Tỷ suất cổ tức (%)": dividend_yield,
+        "Tỷ suất cổ tức": (
+            f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
+            if dividend_yield is not None else ""
+        ),
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
         "MA50 hiện tại": float(ma50.iloc[-1]),
@@ -425,7 +428,10 @@ def analyze_trend_following(symbol, frame, vnindex_close):
     return {
         "Mã": symbol,
         "P/E": pe,
-        "Tỷ suất cổ tức (%)": dividend_yield,
+        "Tỷ suất cổ tức": (
+            f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
+            if dividend_yield is not None else ""
+        ),
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": current_price,
         "MA50": current_ma50,
@@ -501,7 +507,7 @@ with tab_long_base:
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
-            "Mã", "P/E", "Tỷ suất cổ tức (%)", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
+            "Mã", "P/E", "Tỷ suất cổ tức", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
             "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
             "GTGD TB20 (tỷ)", "Breakout 5 phiên"
         ]].round(2), use_container_width=True, hide_index=True)
