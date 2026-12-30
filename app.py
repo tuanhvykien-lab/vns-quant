@@ -316,7 +316,7 @@ st.caption(
     f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
     f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
     f"Ngày dữ liệu mới nhất: {latest_date:%d/%m/%Y}" if pd.notna(latest_date) else
-    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • Vietcap: {price_stats['vietcap']} • Chưa có ngày dữ liệu"
+    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • Chưa có ngày dữ liệu"
 )
 m1, m2, m3 = st.columns(3)
 m1.metric("Mã có dữ liệu giá", len(price_map))
@@ -415,7 +415,7 @@ with tab_value_dividend:
     dividend_symbols = set(load_market_universe()[0])
     value_items = [(symbol, frame) for symbol, frame in price_map.items() if symbol in dividend_symbols and frame is not None and not frame.empty]
     if not dividend_symbols:
-        st.error("Không tải được danh sách cổ phiếu có lịch sử cổ tức từ Deepsfinance; không chạy bộ lọc để tránh trả kết quả sai.")
+        st.error("Không tải được danh sách cổ phiếu có lịch sử cổ tức từ KBS; không chạy bộ lọc để tránh trả kết quả sai.")
     elif not value_items:
         st.warning("Danh sách cổ tức đã tải được nhưng không khớp với dữ liệu giá hiện có.")
     value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ Deepsfinance…")
@@ -482,14 +482,14 @@ with tab_value_dividend:
             if sample_frame is None or sample_frame.empty:
                 continue
             sample_price = float(sample_frame["Close"].iloc[-1])
-            sample_data = load_deepsfinance_value_data(sample_symbol, sample_price)
+            sample_data = load_kbs_value_data(sample_symbol, sample_price)
             sample_rows.append({
                 "Mã": sample_symbol, "Giá": sample_price,
                 "P/E": sample_data["pe"], "P/B": sample_data["pb"], "EPS": sample_data["eps"],
                 "Cổ tức 2024 (đ/cp)": sample_data["yearly_cash"][2024],
                 "Cổ tức 2025 (đ/cp)": sample_data["yearly_cash"][2025],
                 "Cổ tức 2026 (đ/cp)": sample_data["yearly_cash"][2026],
-                "Vốn hóa (tỷ)": load_vietcap_market_cap(sample_symbol, sample_price)
+                "Vốn hóa (tỷ)": load_kbs_market_cap(sample_symbol, sample_price)
             })
         if sample_rows:
             st.dataframe(pd.DataFrame(sample_rows).round(2), use_container_width=True, hide_index=True)
