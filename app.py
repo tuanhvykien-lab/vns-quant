@@ -177,7 +177,7 @@ def load_prices(symbols):
 
 
 def analyze_long_base(symbol, frame):
-    """Screen the latest 63-session accumulation base; no breakout detection."""
+    """Screen the latest 63-session accumulation base and label recent breakouts."""
     if frame is None or len(frame) < 150:
         return None
     data = frame.copy().sort_index()
@@ -200,6 +200,12 @@ def analyze_long_base(symbol, frame):
         return None
 
     close = data["Close"]
+    # A breakout is a closing-price cross above the prior 63-session high
+    # during the latest five sessions. Volume is deliberately not a condition.
+    prior_63_high = data["High"].shift(1).rolling(63, min_periods=63).max()
+    crossed_resistance = (close > prior_63_high) & (close.shift(1) <= prior_63_high.shift(1))
+    breakout_5 = bool(crossed_resistance.tail(5).fillna(False).any())
+
     ma50 = close.rolling(50).mean()
     # Current closing price must be above the current MA50.
     if pd.isna(ma50.iloc[-1]) or float(close.iloc[-1]) <= float(ma50.iloc[-1]):
@@ -229,12 +235,13 @@ def analyze_long_base(symbol, frame):
         "Biên độ nền (%)": base_range,
         "MA50 thay đổi 21 phiên (%)": ma50_change,
         "GTGD TB20 (tỷ)": avg_turnover_20 / 1e9,
+        "Breakout 5 phiên": "Có" if breakout_5 else "Không",
         "Số phiên nền": 63,
     }
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Chỉ lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá hiện tại nằm trên MA50 và MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Không đo breakout.")
+st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng và không dùng breakout để loại mã.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -296,7 +303,7 @@ else:
     st.dataframe(long_base_results[[
         "Mã", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
         "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
-        "GTGD TB20 (tỷ)"
+        "GTGD TB20 (tỷ)", "Breakout 5 phiên"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
@@ -343,5 +350,6 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.\n    - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
-    - Không kiểm tra, đo lường hoặc phân loại breakout.
+    - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.
     """)
