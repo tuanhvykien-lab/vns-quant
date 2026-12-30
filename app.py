@@ -643,9 +643,9 @@ with tab_value_dividend:
             use_container_width=True,
             hide_index=True,
             column_config={
-                "Cổ tức tiền mặt 2024 (%)": st.column_config.NumberColumn(width="small", format="%.2f"),
-                "Cổ tức tiền mặt 2025 (%)": st.column_config.NumberColumn(width="small", format="%.2f"),
-                "Cổ tức tiền mặt 2026 (%)": st.column_config.NumberColumn(width="small", format="%.2f"),
+                "Cổ tức tiền mặt 2024 (%)": st.column_config.NumberColumn(label="Cổ tức tiền 2024", width="small", format="%.2f"),
+                "Cổ tức tiền mặt 2025 (%)": st.column_config.NumberColumn(label="Cổ tức tiền 2025", width="small", format="%.2f"),
+                "Cổ tức tiền mặt 2026 (%)": st.column_config.NumberColumn(label="Cổ tức tiền 2026", width="small", format="%.2f"),
             }
         )
         st.download_button(
