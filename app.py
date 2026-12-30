@@ -79,13 +79,13 @@ def load_market_universe():
     return symbols, {board: len(items) for board, items in by_exchange.items()}, "KBS per-board fallback" + (f" (thiếu: {', '.join(errors)})" if errors else "")
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
 def load_prices(symbols):
     """KBS public daily candles first; Yahoo Finance is a fallback."""
     frames, failed = {}, []
     stats = {"kbs": 0, "yahoo": 0}
     end_date = pd.Timestamp.now().normalize()
-    start_date = end_date - pd.Timedelta(days=900)
+    start_date = end_date - pd.Timedelta(days=450)
 
     def fetch_kbs(symbol):
         try:
@@ -116,7 +116,7 @@ def load_prices(symbols):
         except Exception:
             return None
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(fetch_kbs, symbol): symbol for symbol in symbols}
         for future in as_completed(futures):
             symbol = futures[future]
@@ -125,7 +125,7 @@ def load_prices(symbols):
             except Exception:
                 frame = None
             if frame is not None and not frame.empty:
-                frames[symbol] = frame
+                frames[symbol] = frame.tail(320).copy()
                 stats["kbs"] += 1
 
     missing = [symbol for symbol in symbols if symbol not in frames]
@@ -133,7 +133,7 @@ def load_prices(symbols):
         batch = missing[start:start + 10]
         try:
             raw = yf.download(
-                [symbol + ".VN" for symbol in batch], period="3y", interval="1d",
+                [symbol + ".VN" for symbol in batch], period="2y", interval="1d",
                 auto_adjust=True, group_by="ticker", threads=False, progress=False, timeout=30
             )
             if raw is None or raw.empty:
@@ -166,7 +166,7 @@ def load_prices(symbols):
                     if not frame.empty and frame["Close"].median() < 1000:
                         frame[["Open", "High", "Low", "Close"]] *= 1000
                     if len(frame) >= 260:
-                        frames[symbol] = frame
+                        frames[symbol] = frame.tail(320).copy()
                         stats["yahoo"] += 1
                     else:
                         failed.append(symbol)
@@ -431,15 +431,8 @@ def analyze_long_base(symbol, frame):
     if avg_turnover_20 < 1_000_000_000:
         return None
 
-    pe, dividend_yield, eps = load_valuation_metrics(symbol)
     return {
         "Mã": symbol,
-        "P/E": pe,
-        "EPS": eps,
-        "Tỷ suất cổ tức": (
-            f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
-            if dividend_yield is not None else ""
-        ),
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
         "Pivot chờ BO": pivot,
