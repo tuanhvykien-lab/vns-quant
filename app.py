@@ -22,62 +22,84 @@ KBS_HEADERS = {
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_market_universe():
-    """Load listed stocks from HOSE, HNX and UPCoM using the KBS public master."""
+    """Load the KBS public stock master, then KBS per-board endpoints."""
     boards = ("HOSE", "HNX", "UPCOM")
+    symbol_keys = ("symbol", "sb", "code", "ticker", "stockCode", "StockSymbol", "stock_code")
+    exchange_keys = ("exchange", "organ_name", "organName", "board", "market", "exchange_name", "floor")
+
+    def clean_symbol(value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip().upper()
+        return value if len(value) == 3 and value.isalpha() else None
+
+    def walk(node):
+        """Yield dictionaries and bare symbols from arbitrarily nested KBS JSON."""
+        if isinstance(node, dict):
+            yield node
+            for value in node.values():
+                yield from walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from walk(value)
+        elif isinstance(node, str):
+            symbol = clean_symbol(node)
+            if symbol:
+                yield symbol
+
+    def board_name(value):
+        value = str(value or "").strip().upper().replace(" ", "")
+        if "UPCOM" in value or "UPCOM" in value.replace("_", ""):
+            return "UPCOM"
+        if "HOSE" in value or "HSX" in value:
+            return "HOSE"
+        if "HNX" in value:
+            return "HNX"
+        return None
+
     try:
         response = requests.get(KBS_BASE + "/stock/search/data", headers=KBS_HEADERS, timeout=25)
         response.raise_for_status()
         payload = response.json()
-        rows = payload if isinstance(payload, list) else payload.get("data", payload.get("stocks", []))
         by_exchange = {board: set() for board in boards}
-        for row in rows:
-            if not isinstance(row, dict):
+        for node in walk(payload):
+            if not isinstance(node, dict):
                 continue
-            symbol = str(row.get("symbol", row.get("sb", ""))).strip().upper()
-            exchange = str(row.get("exchange", row.get("organ_name", ""))).strip().upper()
-            if len(symbol) != 3 or not symbol.isalpha():
-                continue
-            if "HOSE" in exchange or "HSX" in exchange:
-                by_exchange["HOSE"].add(symbol)
-            elif "UPCOM" in exchange or "UP CO M" in exchange:
-                by_exchange["UPCOM"].add(symbol)
-            elif "HNX" in exchange:
-                by_exchange["HNX"].add(symbol)
+            symbol = next((clean_symbol(node.get(key)) for key in symbol_keys if clean_symbol(node.get(key))), None)
+            exchange = next((node.get(key) for key in exchange_keys if node.get(key) not in (None, "")), None)
+            board = board_name(exchange)
+            if symbol and board:
+                by_exchange[board].add(symbol)
         symbols = sorted(set().union(*by_exchange.values()))
         if symbols:
             return symbols, {board: len(items) for board, items in by_exchange.items()}, "KBS public stock master"
     except Exception:
         pass
 
-    # Fallback to public per-board endpoints. Do not silently substitute a small fixed universe.
+    # KBS per-board fallback: accept both object rows and arrays of ticker strings.
     by_exchange = {board: set() for board in boards}
-    def extract(node):
-        found = set()
-        if isinstance(node, dict):
-            for key in ("sb", "symbol", "code", "ticker", "stockCode", "StockSymbol"):
-                value = node.get(key)
-                if isinstance(value, str) and len(value.strip()) == 3 and value.strip().isalpha():
-                    found.add(value.strip().upper())
-            for value in node.values():
-                if isinstance(value, (dict, list)):
-                    found.update(extract(value))
-        elif isinstance(node, list):
-            for item in node:
-                found.update(extract(item))
-        return found
-
     errors = []
     for board in boards:
         try:
             response = requests.get(KBS_BASE + "/index/" + board + "/stocks", headers=KBS_HEADERS, timeout=20)
             response.raise_for_status()
-            by_exchange[board] = extract(response.json())
-            if not by_exchange[board]:
+            found = set()
+            for node in walk(response.json()):
+                if isinstance(node, str):
+                    found.add(node)
+                elif isinstance(node, dict):
+                    for key in symbol_keys:
+                        symbol = clean_symbol(node.get(key))
+                        if symbol:
+                            found.add(symbol)
+            by_exchange[board] = found
+            if not found:
                 errors.append(board)
         except Exception:
             errors.append(board)
     symbols = sorted(set().union(*by_exchange.values()))
-    return symbols, {board: len(items) for board, items in by_exchange.items()}, "KBS per-board fallback" + (f" (thiếu: {', '.join(errors)})" if errors else "")
+    source = "KBS per-board fallback" + (f" (thiếu: {', '.join(errors)})" if errors else "")
+    return symbols, {board: len(items) for board, items in by_exchange.items()}, source
 
 
 @st.cache_data(ttl=1800, max_entries=1, show_spinner=False)
@@ -399,8 +421,6 @@ if auto_refresh:
     st_autorefresh(interval=30 * 60 * 1000, key="long_base_refresh")
 
 UNIVERSE, universe_counts, universe_source = load_market_universe()
-# VJC is a confirmed HOSE listing; include it even if the public master endpoint omits a row.
-UNIVERSE = sorted(set(UNIVERSE) | {"VJC"})
 if not UNIVERSE:
     st.error("Không lấy được danh sách mã từ KBS. Hệ thống dừng, không thay bằng danh sách mã mẫu.")
     st.stop()
@@ -414,7 +434,7 @@ latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
     f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
     f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['kbs']} • "
-    f"{latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
+    f"Ngày dữ liệu mới nhất: {latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
 )
 m1, m2, m3 = st.columns(3)
 m1.metric("Mã có dữ liệu giá", len(price_map))
