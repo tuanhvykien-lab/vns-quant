@@ -278,6 +278,7 @@ def load_deepsfinance_value_data(symbol, current_price):
             columns = {str(column).strip().lower(): column for column in table.columns}
             ex_col = next((original for lower, original in columns.items() if "ex-date" in lower), None)
             div_col = next((original for lower, original in columns.items() if "dividend" in lower), None)
+            paid_col = next((original for lower, original in columns.items() if "paid" in lower), None)
             if ex_col is None or div_col is None:
                 continue
             for _, row in table.iterrows():
@@ -290,7 +291,10 @@ def load_deepsfinance_value_data(symbol, current_price):
                     r"([\d.,]+)\s*%\s*(?:Bonus shares|Stock dividend)", description, re.I
                 )
                 if cash_match:
-                    cash_events.append((event_date.normalize(), float(cash_match.group(1).replace(",", ""))))
+                    paid_date = pd.to_datetime(str(row.get(paid_col, "")), errors="coerce") if paid_col else pd.NaT
+                    # Count only cash dividends already paid; upcoming/unpaid distributions are excluded.
+                    if pd.notna(paid_date) and paid_date.normalize() <= pd.Timestamp.now().normalize():
+                        cash_events.append((event_date.normalize(), float(cash_match.group(1).replace(",", ""))))
                 if stock_match:
                     try:
                         stock_events.append((event_date.normalize(), float(stock_match.group(1).replace(",", "."))))
@@ -609,6 +613,26 @@ with tab_value_dividend:
         ]].max(axis=1, skipna=True)
         value_screen = value_screen.sort_values(["_Cổ tức cao nhất", "P/E"], ascending=[False, True]).drop(columns=["_Cổ tức cao nhất"]).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
+    with st.expander("Kiểm tra nguồn dữ liệu mẫu: VNM, PAN, PHR"):
+        sample_rows = []
+        for sample_symbol in ("VNM", "PAN", "PHR"):
+            sample_frame = price_map.get(sample_symbol)
+            if sample_frame is None or sample_frame.empty:
+                continue
+            sample_price = float(sample_frame["Close"].iloc[-1])
+            sample_data = load_deepsfinance_value_data(sample_symbol, sample_price)
+            sample_rows.append({
+                "Mã": sample_symbol, "Giá": sample_price,
+                "P/E": sample_data["pe"], "P/B": sample_data["pb"], "EPS": sample_data["eps"],
+                "Cổ tức 2024 (đ/cp)": sample_data["yearly_cash"][2024],
+                "Cổ tức 2025 (đ/cp)": sample_data["yearly_cash"][2025],
+                "Cổ tức 2026 (đ/cp)": sample_data["yearly_cash"][2026],
+                "Vốn hóa (tỷ)": load_kbs_market_cap(sample_symbol, sample_price)
+            })
+        if sample_rows:
+            st.dataframe(pd.DataFrame(sample_rows).round(2), use_container_width=True, hide_index=True)
+        else:
+            st.caption("Chưa có dữ liệu giá của VNM, PAN hoặc PHR để đối chiếu.")
     display_columns = ["Mã", "Giá", "Cổ tức tiền mặt 2024 (%)", "Cổ tức tiền mặt 2025 (%)",
                        "Cổ tức tiền mặt 2026 (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
     if value_screen.empty:
