@@ -308,6 +308,7 @@ else:
     lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
     lb_frame = price_map[lb_selected].tail(130).copy()
     lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
+    lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
     try:
         import plotly.graph_objects as go
         lb_fig = go.Figure()
@@ -318,7 +319,12 @@ else:
             whiskerwidth=0.3
         ))
         lb_fig.add_trace(go.Scatter(
-            x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50"
+            x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50",
+            line=dict(width=0.8)
+        ))
+        lb_fig.add_trace(go.Scatter(
+            x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
+            line=dict(width=0.8)
         ))
         lb_fig.update_layout(
             title=f"{lb_selected} – Nền tích lũy", height=310,
