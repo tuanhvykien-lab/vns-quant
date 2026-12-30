@@ -346,7 +346,7 @@ m1.metric("Mã có dữ liệu giá", len(price_map))
 m2.metric("Thiếu dữ liệu", len(failed))
 m3.metric("Tổng mã 3 sàn", len(UNIVERSE))
 
-tab_long_base, tab_trend = st.tabs(["Long Base", "Trend Following"])
+st.header("Long Base")
 
 st.header("Long Base")
 long_base_records = []
