@@ -299,38 +299,44 @@ def load_valuation_metrics(symbol):
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_kbs_cash_dividend_yields(symbol, current_price):
-    """Return cash dividend yield separately for calendar years 2024-2026."""
+    """Return annual cash dividend yields from KBS dividend-event records."""
     years = (2024, 2025, 2026)
     result = {year: None for year in years}
     if current_price is None or current_price <= 0:
         return result
 
     def flatten(node):
+        # KBS has returned both a bare list and nested {data: [...]} payloads.
         if isinstance(node, list):
             for item in node:
                 yield from flatten(item)
         elif isinstance(node, dict):
-            if any(k.lower() in ("eventid", "eventname", "eventtitle", "title", "content", "eventdate") for k in node):
-                yield node
-            else:
+            if any(isinstance(v, (dict, list)) for v in node.values()):
                 for value in node.values():
                     if isinstance(value, (dict, list)):
                         yield from flatten(value)
+            else:
+                yield node
 
     def norm(value):
         value = unicodedata.normalize("NFKD", str(value).lower())
         return "".join(ch for ch in value if not unicodedata.combining(ch))
 
     def event_year(event):
-        keys = list(event.keys())
-        priorities = ("paymentdate", "paydate", "cashpaymentdate", "exrightdate", "recorddate", "eventdate", "publicdate", "date")
-        keys.sort(key=lambda k: next((i for i, p in enumerate(priorities) if p in re.sub(r"[^a-z]", "", k.lower())), 999))
-        for key in keys:
-            normalized = re.sub(r"[^a-z]", "", key.lower())
-            if not any(p in normalized for p in priorities):
+        # Recognize full names and common abbreviated KBS event date fields.
+        date_keys = ("paymentdate", "paydate", "cashpaymentdate", "exrightdate",
+                     "recorddate", "eventdate", "publicdate", "date",
+                     "paymentdt", "paydt", "exdt", "recorddt", "dt")
+        for key, raw in event.items():
+            k = re.sub(r"[^a-z]", "", key.lower())
+            if raw in (None, "") or not any(token in k for token in date_keys):
                 continue
-            raw = event.get(key)
-            if raw not in (None, ""):
+            dt = pd.to_datetime(raw, errors="coerce", dayfirst=True)
+            if pd.notna(dt):
+                return int(dt.year)
+        # If KBS uses an unfamiliar date-field name, inspect ISO-like date values.
+        for raw in event.values():
+            if isinstance(raw, str) and re.search(r"20\d{2}[-/]\d{1,2}[-/]\d{1,2}", raw):
                 dt = pd.to_datetime(raw, errors="coerce", dayfirst=True)
                 if pd.notna(dt):
                     return int(dt.year)
@@ -339,41 +345,46 @@ def load_kbs_cash_dividend_yields(symbol, current_price):
     def cash_amount(event):
         text = " ".join(str(v) for v in event.values() if isinstance(v, (str, int, float)))
         normalized = norm(text)
-        if any(term in normalized for term in ("co tuc bang co phieu", "co tuc co phieu", "phat hanh co phieu", "thuong co phieu", "stock dividend", "share dividend")):
+        if any(term in normalized for term in ("co tuc bang co phieu", "co tuc co phieu",
+                "phat hanh co phieu", "thuong co phieu", "stock dividend", "share dividend")):
             return None
-        if "co tuc" not in normalized and "dividend" not in normalized:
+        is_cash = any(term in normalized for term in
+                      ("co tuc tien mat", "co tuc bang tien", "tra co tuc tien", "cash dividend"))
+        if not is_cash:
             return None
-        patterns = (
-            r"([\d.,]+)\s*(?:dong|vnd)\s*(?:/|tren\s*)?\s*(?:co\s*phieu|cp|share)",
-            r"(?:muc|gia\s*tri)\s*(?:co\s*tuc)?\s*(?:bang\s*tien)?\s*[:\-]?\s*([\d.,]+)\s*(?:dong|vnd)"
-        )
-        for pattern in patterns:
-            match = re.search(pattern, normalized)
-            if match:
-                try:
-                    amount = float(match.group(1).replace(",", "").replace(".", ""))
-                    if 0 < amount <= 100000:
-                        return amount
-                except ValueError:
-                    pass
-        if any(term in normalized for term in ("bang tien", "cash dividend", "tien mat")):
-            match = re.search(r"([\d.,]+)\s*%", normalized)
-            if match:
-                try:
-                    rate = float(match.group(1).replace(",", "."))
-                    if 0 < rate <= 100:
-                        return rate * 100
-                except ValueError:
-                    pass
+
+        # Prefer explicit per-share cash amounts, including abbreviated amount fields.
         for key, raw in event.items():
             k = re.sub(r"[^a-z]", "", key.lower())
-            if any(term in k for term in ("cashpershare", "dividendpershare", "cashamountpershare", "cashdividendvalue", "dividendcashamount")):
+            if any(token in k for token in ("cashpershare", "dividendpershare",
+                    "cashamountpershare", "cashdividendvalue", "dividendcashamount",
+                    "cashamount", "dividendamount", "cashvalue", "dividendvalue")):
                 try:
                     amount = float(str(raw).replace(",", "").strip())
                     if 0 < amount <= 100000:
                         return amount
                 except (TypeError, ValueError):
                     pass
+
+        # Explicit amounts in event descriptions, e.g. 1,000 VND/share.
+        match = re.search(r"([\d.,]+)\s*(?:dong|vnd)\s*(?:/|tren\s*)?\s*(?:co\s*phieu|cp|share)", normalized)
+        if match:
+            try:
+                amount = float(match.group(1).replace(",", "").replace(".", ""))
+                if 0 < amount <= 100000:
+                    return amount
+            except ValueError:
+                pass
+
+        # Percentage cash-dividend rate is based on par value (normally 10,000 VND).
+        match = re.search(r"([\d.,]+)\s*%", normalized)
+        if match:
+            try:
+                rate = float(match.group(1).replace(",", "."))
+                if 0 < rate <= 100:
+                    return rate * 100
+            except ValueError:
+                pass
         return None
 
     events = []
@@ -385,7 +396,8 @@ def load_kbs_cash_dividend_yields(symbol, current_price):
                 headers=KBS_HEADERS, timeout=18
             )
             response.raise_for_status()
-            page_events = list(flatten(response.json()))
+            payload = response.json()
+            page_events = list(flatten(payload))
             if not page_events:
                 break
             events.extend(page_events)
