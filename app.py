@@ -30,7 +30,8 @@ def load_market_universe():
             if not isinstance(row, dict) or str(row.get("type", "STOCK")).upper() != "STOCK":
                 continue
             symbol = str(row.get("symbol", "")).strip().upper()
-            board = str(row.get("board", row.get("exchange", ""))).strip().upper()
+            board = str(row.get("board", row.get("exchange", row.get("organName", "")))).strip().upper()
+            board = {"HSX": "HOSE", "HOSE": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM"}.get(board, board)
             if len(symbol) == 3 and symbol.isalpha() and board in grouped:
                 grouped[board].add(symbol)
         symbols = sorted(set().union(*grouped.values()))
@@ -324,7 +325,7 @@ def analyze_long_base(symbol, frame):
     # Average daily traded value over the latest 20 sessions, not a single day.
     turnover = data["Close"] * data["Volume"]
     avg_turnover_20 = float(turnover.tail(20).mean())
-    if avg_turnover_20 < 1_000_000_000:
+    if avg_turnover_20 < 2_000_000_000:
         return None
 
     market_cap = load_vietcap_market_cap(symbol, current_price)
@@ -351,7 +352,7 @@ def analyze_long_base(symbol, frame):
 
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 1 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng.")
+st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -374,8 +375,9 @@ latest_dates = [frame.index.max() for frame in price_map.values() if frame is no
 latest_date = max(latest_dates) if latest_dates else pd.NaT
 st.caption(
     f"Nguồn danh sách: {universe_source} • Phạm vi: HOSE + HNX + UPCoM • HOSE: {universe_counts.get('HOSE', 0)} • HNX: {universe_counts.get('HNX', 0)} • UPCoM: {universe_counts.get('UPCOM', 0)} • "
-    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • KBS: {price_stats['vietcap']} • "
-    f"Ngày dữ liệu mới nhất: {latest_date:%d/%m/%Y}" if pd.notna(latest_date) else "Chưa có ngày dữ liệu"
+    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • Vietcap: {price_stats['vietcap']} • "
+    f"Ngày dữ liệu mới nhất: {latest_date:%d/%m/%Y}" if pd.notna(latest_date) else
+    f"Tải được: {len(price_map)}/{len(UNIVERSE)} mã • Vietcap: {price_stats['vietcap']} • Chưa có ngày dữ liệu"
 )
 m1, m2, m3 = st.columns(3)
 m1.metric("Mã có dữ liệu giá", len(price_map))
@@ -428,7 +430,6 @@ with tab_long_base:
         lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
         lb_frame = price_map[lb_selected].copy()
         lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
-        lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
         lb_frame = lb_frame.tail(130).copy()
         try:
             import plotly.graph_objects as go
@@ -441,10 +442,6 @@ with tab_long_base:
             ))
             lb_fig.add_trace(go.Scatter(
                 x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50",
-                line=dict(width=0.8)
-            ))
-            lb_fig.add_trace(go.Scatter(
-                x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
                 line=dict(width=0.8)
             ))
             pivot_level = float(long_base_results.loc[
@@ -468,7 +465,7 @@ with tab_long_base:
 
 with tab_value_dividend:
     st.header("Value + Dividend")
-    st.caption("Nguồn: Deepsfinance (P/E, P/B, EPS và lịch sử cổ tức tiền mặt); vốn hóa tính từ giá hiện tại × số cổ phiếu lưu hành KBS. Deepsfinance công bố phạm vi HOSE và UPCoM; HNX chưa có độ phủ được xác nhận. Tỷ suất từng năm tính theo ngày giao dịch không hưởng quyền, đã quy đổi cổ tức về số cổ phiếu hiện tại. Nguồn: https://deepsfinance.com/en/nguon-du-lieu")
+    st.caption("Nguồn: Deepsfinance (P/E, P/B, EPS và lịch sử cổ tức tiền mặt); vốn hóa tính từ giá hiện tại × số cổ phiếu lưu hành Vietcap. Deepsfinance công bố phạm vi HOSE và UPCoM; HNX chưa có độ phủ được xác nhận. Tỷ suất từng năm tính theo ngày giao dịch không hưởng quyền, đã quy đổi cổ tức về số cổ phiếu hiện tại. Nguồn: https://deepsfinance.com/en/nguon-du-lieu")
     f1, f2 = st.columns(2)
     with f1:
         max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
@@ -562,7 +559,7 @@ with tab_value_dividend:
     display_columns = ["Mã", "Giá", "Cổ tức 2024", "Cổ tức 2025",
                        "Cổ tức 2026", "Tỷ suất cổ tức (%)", "P/E", "P/B", "EPS", "Vốn hóa (tỷ)"]
     if value_screen.empty:
-        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/KBS chưa trả đủ dữ liệu.")
+        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/Vietcap chưa trả đủ dữ liệu.")
     else:
         st.dataframe(
             value_screen[display_columns].round(2),
@@ -593,7 +590,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
-    - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do KBS cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 1 tỷ đồng/phiên.
+    - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do Vietcap cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
-    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ Deepsfinance; vốn hóa tính từ số cổ phiếu lưu hành KBS × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai Deepsfinance; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ Deepsfinance; vốn hóa tính từ số cổ phiếu lưu hành Vietcap × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai Deepsfinance; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
     """)
