@@ -176,8 +176,54 @@ def load_prices(symbols):
     return frames, sorted(set(failed)), stats
 
 
+@st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
+def load_roe(symbol):
+    """Load the latest reported quarterly ROE from KBS public financial ratios."""
+    try:
+        params = {
+            "type": "CSTC", "termtype": "2", "termType": "2",
+            "code": symbol, "page": 1, "pageSize": 4,
+            "unit": 1000000000, "languageid": 1,
+        }
+        response = requests.get(
+            KBS_BASE + "/stock/finance-info/" + symbol,
+            params=params, headers=KBS_HEADERS, timeout=15
+        )
+        response.raise_for_status()
+        payload = response.json()
+        content = payload.get("Content", {}) if isinstance(payload, dict) else {}
+        if not isinstance(content, dict):
+            return None
+
+        # KBS groups ratios by category; the ROE row is usually in one of these groups.
+        for _, rows in content.items():
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                label = " ".join(str(row.get(k, "")) for k in ("Name", "NameEn", "item", "item_id"))
+                if "roe" not in label.lower() and "vốn chủ sở hữu" not in label.lower():
+                    continue
+                values = [row.get(f"Value{i}") for i in range(1, 5)]
+                value = next((pd.to_numeric(v, errors="coerce") for v in values
+                              if v is not None and str(v).strip() != ""), np.nan)
+                if pd.notna(value):
+                    value = float(value)
+                    # Some feeds express ratios as fractions (0.20) rather than percent (20).
+                    if 0 < abs(value) <= 1:
+                        value *= 100.0
+                    return value
+        return None
+    except Exception:
+        return None
+
+
 def analyze_long_base(symbol, frame):
-    """Screen the latest 63-session accumulation base and label recent breakouts."""
+    """Screen the latest 63-session accumulation base, ROE and recent breakouts."""
+    roe = load_roe(symbol)
+    if roe is None or roe <= 20.0:
+        return None
     if frame is None or len(frame) < 150:
         return None
     data = frame.copy().sort_index()
@@ -229,6 +275,7 @@ def analyze_long_base(symbol, frame):
 
     return {
         "Mã": symbol,
+        "ROE (%)": roe,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
         "MA50 hiện tại": float(ma50.iloc[-1]),
@@ -297,7 +344,10 @@ def load_vnindex_close():
 
 
 def analyze_trend_following(symbol, frame, vnindex_close):
-    """Find established uptrends using price/MA alignment, momentum, RS and liquidity."""
+    """Find established uptrends using fundamentals, price/MA alignment, momentum, RS and liquidity."""
+    roe = load_roe(symbol)
+    if roe is None or roe <= 20.0:
+        return None
     if frame is None or len(frame) < 220 or vnindex_close is None or len(vnindex_close) < 65:
         return None
     data = frame.copy().sort_index()
@@ -357,6 +407,7 @@ def analyze_trend_following(symbol, frame, vnindex_close):
 
     return {
         "Mã": symbol,
+        "ROE (%)": roe,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": current_price,
         "MA50": current_ma50,
@@ -370,7 +421,7 @@ def analyze_trend_following(symbol, frame, vnindex_close):
     }
 
 st.title("🚀 VNS Quant – Long Base")
-st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối và GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng và không dùng breakout để loại mã.")
+st.caption("Lọc nền tích lũy 63 phiên: biên độ tối đa 20%, giá trên MA50, MA50 đi ngang/hơi hướng lên trong 21 phiên cuối, GTGD trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày và ROE mới nhất >20%. Đánh dấu riêng breakout trong 5 phiên gần nhất, không yêu cầu vol tăng.")
 
 with st.sidebar:
     st.header("Cài đặt")
@@ -432,7 +483,7 @@ with tab_long_base:
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
-            "Mã", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
+            "Mã", "ROE (%)", "Ngày dữ liệu", "Giá hiện tại", "MA50 hiện tại", "Số phiên nền",
             "Biên độ nền (%)", "MA50 thay đổi 21 phiên (%)",
             "GTGD TB20 (tỷ)", "Breakout 5 phiên"
         ]].round(2), use_container_width=True, hide_index=True)
@@ -477,7 +528,7 @@ with tab_long_base:
 
 with tab_trend:
     st.subheader("Trend Following – Xu hướng tăng")
-    st.caption("Giá > MA50 > MA200; MA200 tăng trong khoảng 2 tháng; giá tăng ít nhất 15% trong 60 phiên; mạnh hơn VN-Index; cách MA50 không quá 15%; GTGD TB20 tối thiểu 2 tỷ đồng/ngày.")
+    st.caption("ROE mới nhất >20%; giá > MA50 > MA200; MA200 tăng trong khoảng 2 tháng; giá tăng ít nhất 15% trong 60 phiên; mạnh hơn VN-Index; cách MA50 không quá 15%; GTGD TB20 tối thiểu 2 tỷ đồng/ngày.")
     vnindex_close = load_vnindex_close()
     if vnindex_close.empty:
         st.warning("Không tải được dữ liệu VN-Index từ Yahoo Finance nên chưa thể xác nhận điều kiện mạnh hơn VN-Index. Bộ lọc Trend Following tạm dừng để tránh trả kết quả thiếu tiêu chí.")
@@ -560,6 +611,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
+    - ROE theo báo cáo tài chính quý mới nhất phải lớn hơn 20%; mã thiếu dữ liệu ROE hoặc ROE ≤20% bị loại.
     - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 2 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
     - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.
@@ -567,6 +619,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
 
 with st.expander("Phương pháp lọc Trend Following"):
     st.markdown("""
+- ROE theo báo cáo tài chính quý mới nhất phải lớn hơn 20%; mã thiếu dữ liệu ROE hoặc ROE ≤20% bị loại.
 - Giá đóng cửa > MA50 > MA200.
 - MA200 tăng so với 42 phiên trước đó (xấp xỉ 2 tháng giao dịch).
 - Giá tăng tối thiểu 15% trong 60 phiên gần nhất.
