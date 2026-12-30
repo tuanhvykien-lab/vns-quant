@@ -491,134 +491,135 @@ m1.metric("Mã có dữ liệu giá", len(price_map))
 m2.metric("Thiếu dữ liệu", len(failed))
 m3.metric("Tổng mã 3 sàn", len(UNIVERSE))
 
-st.header("Long Base")
-long_base_records = []
-lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
-lb_items = list(price_map.items())
-with ThreadPoolExecutor(max_workers=8) as pool:
-    lb_futures = {pool.submit(analyze_long_base, symbol, frame): symbol for symbol, frame in lb_items}
-    for done, future in enumerate(as_completed(lb_futures), start=1):
-        try:
-            item = future.result()
-            if item is not None:
-                long_base_records.append(item)
-        except Exception as exc:
-            st.warning(f"Lỗi phân tích Long Base {lb_futures[future]}: {exc}")
-        lb_progress.progress(done / max(len(lb_items), 1), text=f"Đang kiểm tra nền… {done}/{len(lb_items)} mã")
-lb_progress.empty()
+tab_long_base, tab_value_dividend = st.tabs(["Long Base", "Value + Dividend"])
 
-long_base_results = pd.DataFrame(long_base_records)
-if long_base_results.empty:
-    st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
-else:
-    long_base_results = long_base_results.sort_values(
-        ["GTGD TB20 (tỷ)", "Biên độ nền (%)"],
-        ascending=[False, True]
-    ).reset_index(drop=True)
-    st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
-    st.dataframe(long_base_results[[
-        "Mã", "Giá hiện tại", "Pivot chờ BO", "Cách Pivot (%)",
-        "Trạng thái Pivot", "MA50 hiện tại", "Breakout 5 phiên"
-    ]].round(2), use_container_width=True, hide_index=True)
-    st.download_button(
-        "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
-        long_base_results.to_csv(index=False).encode("utf-8-sig"),
-        "vns_quant_long_base.csv",
-        "text/csv"
-    )
-    chart_symbols = long_base_results["Mã"].tolist()
-    lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
-    lb_frame = price_map[lb_selected].copy()
-    lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
-    lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
-    lb_frame = lb_frame.tail(130).copy()
-    try:
-        import plotly.graph_objects as go
-        lb_fig = go.Figure()
-        lb_fig.add_trace(go.Candlestick(
-            x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
-            low=lb_frame["Low"], close=lb_frame["Close"], name="Giá",
-            increasing_line_width=0.5, decreasing_line_width=0.5,
-            whiskerwidth=0.3
-        ))
-        lb_fig.add_trace(go.Scatter(
-            x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50",
-            line=dict(width=0.8)
-        ))
-        lb_fig.add_trace(go.Scatter(
-            x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
-            line=dict(width=0.8)
-        ))
-        pivot_level = float(long_base_results.loc[
-            long_base_results["Mã"] == lb_selected, "Pivot chờ BO"
-        ].iloc[0])
-        lb_fig.add_hline(
-            y=pivot_level, line_dash="dash", line_width=1.5,
-            line_color="#FFD700",
-            annotation_text=f"ĐƯỜNG BO: {pivot_level:,.0f}",
-            annotation_position="top left"
-        )
-        lb_fig.update_layout(
-            title=f"{lb_selected} – Nền tích lũy", height=310,
-            xaxis_rangeslider_visible=False, hovermode="x unified",
-            xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
-            hoverlabel=dict(namelength=-1)
-        )
-        st.plotly_chart(lb_fig, use_container_width=True)
-    except Exception as exc:
-        st.warning(f"Không thể vẽ biểu đồ: {exc}")
+with tab_long_base:
+    st.header("Long Base")
+    long_base_records = []
+    lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
+    lb_items = list(price_map.items())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        lb_futures = {pool.submit(analyze_long_base, symbol, frame): symbol for symbol, frame in lb_items}
+        for done, future in enumerate(as_completed(lb_futures), start=1):
+            try:
+                item = future.result()
+                if item is not None:
+                    long_base_records.append(item)
+            except Exception as exc:
+                st.warning(f"Lỗi phân tích Long Base {lb_futures[future]}: {exc}")
+            lb_progress.progress(done / max(len(lb_items), 1), text=f"Đang kiểm tra nền… {done}/{len(lb_items)} mã")
+    lb_progress.empty()
 
-
-st.divider()
-st.header("Value + Dividend")
-st.caption("Bộ lọc độc lập từ AnalystBro; chỉ xét tỷ suất cổ tức tiền mặt, không tính cổ tức bằng cổ phiếu; EPS > 3.000 đồng/cổ phiếu; không thay đổi Long Base.")
-try:
-    with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
-        valuation_table = load_analystbro_valuation()
-    st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
-    f1, f2 = st.columns(2)
-    with f1:
-        max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=30.0, value=12.0, step=0.5, key="value_max_pe")
-    with f2:
-        min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
-    if "Vốn hóa (tỷ)" not in valuation_table.columns:
-        raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
-
-    value_screen = valuation_table.copy()
-    value_screen = value_screen[
-        value_screen["Vốn hóa (tỷ)"].notna()
-        & (value_screen["Vốn hóa (tỷ)"] > 500)
-        & value_screen["P/E"].notna()
-        & (value_screen["P/E"] > 0)
-        & (value_screen["P/E"] <= max_pe)
-        & value_screen["EPS"].notna()
-        & (value_screen["EPS"] > 3000)
-        & value_screen["Tỷ suất cổ tức (%)"].notna()
-        & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
-    ]
-    value_screen = value_screen.sort_values(
-        ["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]
-    ).reset_index(drop=True)
-    st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
-    display_columns = [
-        col for col in ["Mã", "Giá", "Tỷ suất cổ tức (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
-        if col in value_screen.columns
-    ]
-    if value_screen.empty:
-        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hiện tại. Anh có thể điều chỉnh các thanh lọc phía trên.")
+    long_base_results = pd.DataFrame(long_base_records)
+    if long_base_results.empty:
+        st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
     else:
-        st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
+        long_base_results = long_base_results.sort_values(
+            ["GTGD TB20 (tỷ)", "Biên độ nền (%)"],
+            ascending=[False, True]
+        ).reset_index(drop=True)
+        st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
+        st.dataframe(long_base_results[[
+            "Mã", "Giá hiện tại", "Pivot chờ BO", "Cách Pivot (%)",
+            "Trạng thái Pivot", "MA50 hiện tại", "Breakout 5 phiên"
+        ]].round(2), use_container_width=True, hide_index=True)
         st.download_button(
-            "Tải danh sách Value + Dividend CSV",
-            value_screen.to_csv(index=False).encode("utf-8-sig"),
-            "vns_quant_value_dividend.csv",
-            "text/csv",
-            key="value_dividend_csv"
+            "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
+            long_base_results.to_csv(index=False).encode("utf-8-sig"),
+            "vns_quant_long_base.csv",
+            "text/csv"
         )
-except Exception as exc:
-    st.error(f"Chưa tải/đọc được dữ liệu AnalystBro: {exc}")
-    st.caption("Long Base vẫn hoạt động độc lập; lỗi nguồn định giá không ảnh hưởng bộ lọc này.")
+        chart_symbols = long_base_results["Mã"].tolist()
+        lb_selected = st.selectbox("Xem biểu đồ cổ phiếu đạt điều kiện", chart_symbols, key="long_base_chart_symbol")
+        lb_frame = price_map[lb_selected].copy()
+        lb_frame["MA50"] = lb_frame["Close"].rolling(50).mean()
+        lb_frame["MA200"] = lb_frame["Close"].rolling(200).mean()
+        lb_frame = lb_frame.tail(130).copy()
+        try:
+            import plotly.graph_objects as go
+            lb_fig = go.Figure()
+            lb_fig.add_trace(go.Candlestick(
+                x=lb_frame.index, open=lb_frame["Open"], high=lb_frame["High"],
+                low=lb_frame["Low"], close=lb_frame["Close"], name="Giá",
+                increasing_line_width=0.5, decreasing_line_width=0.5,
+                whiskerwidth=0.3
+            ))
+            lb_fig.add_trace(go.Scatter(
+                x=lb_frame.index, y=lb_frame["MA50"], mode="lines", name="MA50",
+                line=dict(width=0.8)
+            ))
+            lb_fig.add_trace(go.Scatter(
+                x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
+                line=dict(width=0.8)
+            ))
+            pivot_level = float(long_base_results.loc[
+                long_base_results["Mã"] == lb_selected, "Pivot chờ BO"
+            ].iloc[0])
+            lb_fig.add_hline(
+                y=pivot_level, line_dash="dash", line_width=1.5,
+                line_color="#FFD700",
+                annotation_text=f"ĐƯỜNG BO: {pivot_level:,.0f}",
+                annotation_position="top left"
+            )
+            lb_fig.update_layout(
+                title=f"{lb_selected} – Nền tích lũy", height=310,
+                xaxis_rangeslider_visible=False, hovermode="x unified",
+                xaxis=dict(type="date", tickformat="%b\n%Y", dtick="M1"),
+                hoverlabel=dict(namelength=-1)
+            )
+            st.plotly_chart(lb_fig, use_container_width=True)
+        except Exception as exc:
+            st.warning(f"Không thể vẽ biểu đồ: {exc}")
 
+with tab_value_dividend:
+    st.header("Value + Dividend")
+    st.caption("Bộ lọc độc lập từ AnalystBro; chỉ xét tỷ suất cổ tức tiền mặt, không tính cổ tức bằng cổ phiếu; EPS > 3.000 đồng/cổ phiếu; không thay đổi Long Base.")
+    try:
+        with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
+            valuation_table = load_analystbro_valuation()
+        st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
+        f1, f2 = st.columns(2)
+        with f1:
+            max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=30.0, value=12.0, step=0.5, key="value_max_pe")
+        with f2:
+            min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
+        if "Vốn hóa (tỷ)" not in valuation_table.columns:
+            raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
+
+        value_screen = valuation_table.copy()
+        value_screen = value_screen[
+            value_screen["Vốn hóa (tỷ)"].notna()
+            & (value_screen["Vốn hóa (tỷ)"] > 500)
+            & value_screen["P/E"].notna()
+            & (value_screen["P/E"] > 0)
+            & (value_screen["P/E"] <= max_pe)
+            & value_screen["EPS"].notna()
+            & (value_screen["EPS"] > 3000)
+            & value_screen["Tỷ suất cổ tức (%)"].notna()
+            & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
+        ]
+        value_screen = value_screen.sort_values(
+            ["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]
+        ).reset_index(drop=True)
+        st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
+        display_columns = [
+            col for col in ["Mã", "Giá", "Tỷ suất cổ tức (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
+            if col in value_screen.columns
+        ]
+        if value_screen.empty:
+            st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hiện tại. Anh có thể điều chỉnh các thanh lọc phía trên.")
+        else:
+            st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
+            st.download_button(
+                "Tải danh sách Value + Dividend CSV",
+                value_screen.to_csv(index=False).encode("utf-8-sig"),
+                "vns_quant_value_dividend.csv",
+                "text/csv",
+                key="value_dividend_csv"
+            )
+    except Exception as exc:
+        st.error(f"Chưa tải/đọc được dữ liệu AnalystBro: {exc}")
+        st.caption("Long Base vẫn hoạt động độc lập; lỗi nguồn định giá không ảnh hưởng bộ lọc này.")
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
