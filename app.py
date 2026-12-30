@@ -237,7 +237,7 @@ def load_valuation_metrics(symbol):
                 pass
         return None
 
-    pe = dividend_yield = eps = None
+    pe = dividend_yield = eps = pb = None
     # Ratios can be grouped differently by reporting period on KBS.
     for term_type in (1, 2):
         try:
@@ -259,13 +259,18 @@ def load_valuation_metrics(symbol):
                 ("co tuc" in label and ("yield" in label or "ty suat" in label))
             ):
                 dividend_yield = value
+            if pb is None and (
+                "p/b" in compact or "pb ratio" in label or
+                "price/book" in label or "price book" in label
+            ):
+                pb = value
             if eps is None and (
                 compact == "eps" or "earningspershare" in compact or
                 "earningpershare" in compact or "laicobantrencophieu" in compact or
                 "thunhaptrenmoicophieu" in compact
             ):
                 eps = value
-        if pe is not None and dividend_yield is not None and eps is not None:
+        if pe is not None and dividend_yield is not None and eps is not None and pb is not None:
             break
 
     # KBS may place EPS in its income-statement response rather than ratios.
@@ -287,82 +292,33 @@ def load_valuation_metrics(symbol):
                         break
             if eps is not None:
                 break
-    return pe, dividend_yield, eps
+    return pe, dividend_yield, eps, pb
 
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_analystbro_valuation():
-    """Fetch the HOSE valuation table published by AnalystBro."""
-    url = "https://analystbro.net/markets/HOSE/stocks/valuation"
-    response = requests.get(
-        url,
-        headers={"User-Agent": "Mozilla/5.0", "Accept": "text/html"},
-        timeout=30
-    )
-    response.raise_for_status()
-    tables = pd.read_html(StringIO(response.text))
-    if not tables:
-        raise ValueError("Trang AnalystBro không trả về bảng dữ liệu.")
-
-    def norm(value):
-        value = unicodedata.normalize("NFKD", str(value).lower())
-        value = "".join(ch for ch in value if not unicodedata.combining(ch))
-        return "".join(ch for ch in value if ch.isalnum())
-
-    aliases = {
-        "Mã": ("stock", "ticker", "symbol", "ma"),
-        "Ngành": ("sector", "industry", "nganh"),
-        "Giá": ("price", "gia"),
-        "Vốn hóa (tỷ)": ("marketcapvndmillion", "marketcap", "vonhoa"),
-        "P/E": ("pe", "peratio"),
-        "P/B": ("pb", "pbratio"),
-        "P/S": ("ps", "psratio"),
-        "Tỷ suất cổ tức (%)": ("dividendyield", "dividendyieldpercent", "tysuatcotuc"),
-        "Payout ratio (%)": ("payoutratio", "payoutratiopercent"),
-        "EPS": ("eps", "earningpershare", "earningspershare"),
-    }
-
-    def to_number(value):
-        if pd.isna(value):
-            return np.nan
-        raw = str(value).strip().replace(",", "").replace("%", "").replace("−", "-")
-        if not raw or raw in ("-", "—", "N/A", "n/a"):
-            return np.nan
-        try:
-            return float(raw)
-        except ValueError:
-            return np.nan
-
-    for table in tables:
-        if isinstance(table.columns, pd.MultiIndex):
-            table.columns = [
-                " ".join(str(part) for part in col if str(part) != "nan").strip()
-                for col in table.columns
-            ]
-        col_lookup = {norm(col): col for col in table.columns}
-        selected = {}
-        for target, candidates in aliases.items():
-            source = next((col_lookup[key] for key in candidates if key in col_lookup), None)
-            if source is not None:
-                selected[target] = source
-        if not all(key in selected for key in ("Mã", "P/E", "P/B", "Tỷ suất cổ tức (%)")):
-            continue
-        result = pd.DataFrame()
-        result["Mã"] = table[selected["Mã"]].astype(str).str.extract(r"([A-Z]{3})", expand=False)
-        for target in ("Ngành", "Giá", "Vốn hóa (tỷ)", "P/E", "P/B", "P/S", "Tỷ suất cổ tức (%)", "Payout ratio (%)", "EPS"):
-            if target in selected:
-                if target == "Ngành":
-                    result[target] = table[selected[target]].astype(str)
-                else:
-                    result[target] = table[selected[target]].map(to_number)
-        if "EPS" not in result.columns and "Giá" in result.columns and "P/E" in result.columns:
-            result["EPS"] = np.where(result["P/E"] > 0, result["Giá"] / result["P/E"], np.nan)
-        result = result.dropna(subset=["Mã"]).drop_duplicates(subset=["Mã"])
-        if len(result) >= 100:
-            if "Vốn hóa (tỷ)" in result.columns:
-                result["Vốn hóa (tỷ)"] = result["Vốn hóa (tỷ)"] / 1000.0
-            return result.sort_values("Mã").reset_index(drop=True)
-    raise ValueError("Không nhận diện được các cột Mã, P/E, P/B và tỷ suất cổ tức trên AnalystBro.")
+def load_kbs_market_cap(symbol, current_price):
+    """Calculate market cap from KBS outstanding shares and current price."""
+    try:
+        response = requests.get(KBS_BASE + "/stockinfo/profile/" + symbol,
+                                params={"l": 1}, headers=KBS_HEADERS, timeout=20)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            return None
+        shares = None
+        for key in ("KLCPLH", "outstanding_shares", "OutstandingShares", "totalShares"):
+            raw = payload.get(key)
+            if raw not in (None, ""):
+                try:
+                    shares = float(str(raw).replace(",", ""))
+                    break
+                except (TypeError, ValueError):
+                    pass
+        if shares is None or shares <= 0 or current_price is None or current_price <= 0:
+            return None
+        return float(current_price) * shares / 1_000_000_000
+    except Exception:
+        return None
 
 
 def analyze_long_base(symbol, frame):
@@ -431,10 +387,15 @@ def analyze_long_base(symbol, frame):
     if avg_turnover_20 < 1_000_000_000:
         return None
 
+    market_cap = load_kbs_market_cap(symbol, current_price)
+    if market_cap is None or market_cap <= 500:
+        return None
+
     return {
         "Mã": symbol,
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
+        "Vốn hóa (tỷ)": market_cap,
         "Pivot chờ BO": pivot,
         "Cách Pivot (%)": pivot_distance,
         "Trạng thái Pivot": pivot_status,
@@ -513,7 +474,7 @@ with tab_long_base:
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
-            "Mã", "Giá hiện tại", "Pivot chờ BO", "Cách Pivot (%)",
+            "Mã", "Giá hiện tại", "Vốn hóa (tỷ)", "Pivot chờ BO", "Cách Pivot (%)",
             "Trạng thái Pivot", "MA50 hiện tại", "Breakout 5 phiên"
         ]].round(2), use_container_width=True, hide_index=True)
         st.download_button(
@@ -566,53 +527,73 @@ with tab_long_base:
 
 with tab_value_dividend:
     st.header("Value + Dividend")
-    st.caption("Bộ lọc độc lập từ AnalystBro; chỉ xét tỷ suất cổ tức tiền mặt, không tính cổ tức bằng cổ phiếu; EPS > 3.000 đồng/cổ phiếu; không thay đổi Long Base.")
-    try:
-        with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
-            valuation_table = load_analystbro_valuation()
-        st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
-        f1, f2 = st.columns(2)
-        with f1:
-            max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
-        with f2:
-            min_yield = st.slider("Tỷ suất cổ tức tiền mặt tối thiểu (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
-        if "Vốn hóa (tỷ)" not in valuation_table.columns:
-            raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
+    st.caption("Nguồn dữ liệu: KBS. Vốn hóa tính từ số cổ phiếu lưu hành và giá hiện tại; P/E, P/B, EPS và tỷ suất cổ tức lấy từ chỉ số tài chính KBS.")
+    f1, f2 = st.columns(2)
+    with f1:
+        max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
+    with f2:
+        min_yield = st.slider("Tỷ suất cổ tức tối thiểu (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
 
-        value_screen = valuation_table.copy()
-        value_screen = value_screen[
-            value_screen["Vốn hóa (tỷ)"].notna()
-            & (value_screen["Vốn hóa (tỷ)"] > 500)
-            & value_screen["P/E"].notna()
-            & (value_screen["P/E"] > 0)
-            & (value_screen["P/E"] <= max_pe)
-            & value_screen["EPS"].notna()
-            & (value_screen["EPS"] > 3000)
-            & value_screen["Tỷ suất cổ tức (%)"].notna()
-            & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
-        ]
-        value_screen = value_screen.sort_values(
-            ["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]
-        ).reset_index(drop=True)
-        st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
-        display_columns = [
-            col for col in ["Mã", "Giá", "Tỷ suất cổ tức (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
-            if col in value_screen.columns
-        ]
-        if value_screen.empty:
-            st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hiện tại. Anh có thể điều chỉnh các thanh lọc phía trên.")
-        else:
-            st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
-            st.download_button(
-                "Tải danh sách Value + Dividend CSV",
-                value_screen.to_csv(index=False).encode("utf-8-sig"),
-                "vns_quant_value_dividend.csv",
-                "text/csv",
-                key="value_dividend_csv"
-            )
-    except Exception as exc:
-        st.error(f"Chưa tải/đọc được dữ liệu AnalystBro: {exc}")
-        st.caption("Long Base vẫn hoạt động độc lập; lỗi nguồn định giá không ảnh hưởng bộ lọc này.")
+    value_records = []
+    value_items = [(symbol, frame) for symbol, frame in price_map.items() if frame is not None and not frame.empty]
+    value_progress = st.progress(0, text="Đang kiểm tra vốn hóa từ KBS…")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        cap_futures = {
+            pool.submit(load_kbs_market_cap, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
+            for symbol, frame in value_items
+        }
+        eligible = []
+        for done, future in enumerate(as_completed(cap_futures), start=1):
+            symbol, frame = cap_futures[future]
+            try:
+                cap = future.result()
+                if cap is not None and cap > 500:
+                    eligible.append((symbol, frame, cap))
+            except Exception:
+                pass
+            value_progress.progress(done / max(len(cap_futures), 1), text=f"Đang lấy vốn hóa KBS… {done}/{len(cap_futures)} mã")
+
+    value_progress.progress(0, text=f"Đang lấy chỉ số tài chính KBS cho {len(eligible)} mã đủ vốn hóa…")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        metric_futures = {
+            pool.submit(load_valuation_metrics, symbol): (symbol, frame, cap)
+            for symbol, frame, cap in eligible
+        }
+        for done, future in enumerate(as_completed(metric_futures), start=1):
+            symbol, frame, cap = metric_futures[future]
+            try:
+                pe, dividend_yield, eps, pb = future.result()
+                current_price = float(frame["Close"].iloc[-1])
+                if pe is None or pe <= 0 or pe > max_pe:
+                    continue
+                if eps is None or eps <= 3000:
+                    continue
+                if dividend_yield is None or dividend_yield < min_yield:
+                    continue
+                value_records.append({
+                    "Mã": symbol, "Giá": current_price,
+                    "Tỷ suất cổ tức (%)": dividend_yield, "Vốn hóa (tỷ)": cap,
+                    "P/E": pe, "P/B": pb, "EPS": eps,
+                })
+            except Exception:
+                pass
+            value_progress.progress(done / max(len(metric_futures), 1), text=f"Đang lọc chỉ số KBS… {done}/{len(metric_futures)} mã")
+    value_progress.empty()
+
+    value_screen = pd.DataFrame(value_records)
+    if not value_screen.empty:
+        value_screen = value_screen.sort_values(["Tỷ suất cổ tức (%)", "P/E"], ascending=[False, True]).reset_index(drop=True)
+    st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
+    display_columns = ["Mã", "Giá", "Tỷ suất cổ tức (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
+    if value_screen.empty:
+        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc KBS chưa trả đủ dữ liệu.")
+    else:
+        st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
+        st.download_button(
+            "Tải danh sách Value + Dividend CSV",
+            value_screen.to_csv(index=False).encode("utf-8-sig"),
+            "vns_quant_value_dividend.csv", "text/csv", key="value_dividend_csv"
+        )
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
@@ -620,7 +601,7 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - Lấy 63 phiên gần nhất làm nền tích lũy; biên độ từ High cao nhất đến Low thấp nhất không quá 20%.
     - Giá đóng cửa hiện tại phải nằm trên MA50.
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
-    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 1 tỷ đồng/phiên.
+    - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do KBS cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 1 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
-    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend sử dụng dữ liệu KBS; không còn dùng KBS.
     """)
