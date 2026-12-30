@@ -348,9 +348,9 @@ def load_kbs_cash_dividend_yields(symbol, current_price):
         if any(term in normalized for term in ("co tuc bang co phieu", "co tuc co phieu",
                 "phat hanh co phieu", "thuong co phieu", "stock dividend", "share dividend")):
             return None
-        is_cash = any(term in normalized for term in
-                      ("co tuc tien mat", "co tuc bang tien", "tra co tuc tien", "cash dividend"))
-        if not is_cash:
+        has_dividend = "co tuc" in normalized or "dividend" in normalized
+        has_cash = any(term in normalized for term in ("tien mat", "bang tien", "cash"))
+        if not (has_dividend and has_cash):
             return None
 
         # Prefer explicit per-share cash amounts, including abbreviated amount fields.
