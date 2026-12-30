@@ -548,12 +548,10 @@ try:
     with st.spinner("Đang tải bảng định giá HOSE từ AnalystBro…"):
         valuation_table = load_analystbro_valuation()
     st.caption(f"Nguồn: AnalystBro • {len(valuation_table)} mã đọc được • [Mở bảng định giá](https://analystbro.net/markets/HOSE/stocks/valuation)")
-    f1, f2, f3, f4 = st.columns(4)
+    f1, f2 = st.columns(2)
     with f1:
         max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=30.0, value=12.0, step=0.5, key="value_max_pe")
     with f2:
-        max_pb = st.slider("P/B tối đa", min_value=0.3, max_value=4.0, value=1.5, step=0.1, key="value_max_pb")
-    with f3:
         min_yield = st.slider("Cổ tức tối thiểu (%)", min_value=0.0, max_value=15.0, value=5.0, step=0.5, key="value_min_yield")
     if "Vốn hóa (tỷ)" not in valuation_table.columns:
         raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
@@ -567,9 +565,6 @@ try:
         & (value_screen["P/E"] <= max_pe)
         & value_screen["EPS"].notna()
         & (value_screen["EPS"] > 3000)
-        & value_screen["P/B"].notna()
-        & (value_screen["P/B"] > 0)
-        & (value_screen["P/B"] <= max_pb)
         & value_screen["Tỷ suất cổ tức (%)"].notna()
         & (value_screen["Tỷ suất cổ tức (%)"] >= min_yield)
     ]
