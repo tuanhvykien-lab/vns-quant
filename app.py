@@ -376,7 +376,7 @@ def analyze_long_base(symbol, frame):
     return {
         "Mã": symbol,
         "P/E": pe,
-        "EPS": (eps if eps is not None else (float(close.iloc[-1]) / pe if pe is not None and pe > 0 else None)),
+        "EPS": eps,
         "Tỷ suất cổ tức": (
             f"{(dividend_yield * 100 if abs(dividend_yield) <= 1 else dividend_yield):.2f}%"
             if dividend_yield is not None else ""
@@ -446,29 +446,6 @@ with ThreadPoolExecutor(max_workers=8) as pool:
 lb_progress.empty()
 
 long_base_results = pd.DataFrame(long_base_records)
-# Fill Long Base valuation columns from the AnalystBro HOSE valuation table.
-# Keep KBS values when present; use AnalystBro only as a fallback for missing values.
-if not long_base_results.empty:
-    try:
-        analystbro_lb = load_analystbro_valuation()
-        analystbro_lookup = analystbro_lb.set_index("Mã")
-        for idx, row in long_base_results.iterrows():
-            symbol = row["Mã"]
-            if symbol not in analystbro_lookup.index:
-                continue
-            source_row = analystbro_lookup.loc[symbol]
-            if isinstance(source_row, pd.DataFrame):
-                source_row = source_row.iloc[0]
-            if pd.isna(row.get("P/E")) and pd.notna(source_row.get("P/E")):
-                long_base_results.at[idx, "P/E"] = float(source_row["P/E"])
-            if pd.isna(row.get("EPS")) and pd.notna(source_row.get("EPS")):
-                long_base_results.at[idx, "EPS"] = float(source_row["EPS"])
-            current_yield = str(row.get("Tỷ suất cổ tức", "")).strip()
-            if not current_yield and pd.notna(source_row.get("Tỷ suất cổ tức (%)")):
-                long_base_results.at[idx, "Tỷ suất cổ tức"] = f'{float(source_row["Tỷ suất cổ tức (%)"]):.2f}%'
-    except Exception as exc:
-        st.warning(f"Chưa bổ sung được dữ liệu định giá AnalystBro cho Long Base: {exc}")
-
 if long_base_results.empty:
     st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
 else:
