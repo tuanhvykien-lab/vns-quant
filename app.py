@@ -558,9 +558,14 @@ try:
     with f4:
         max_payout = st.slider("Payout ratio tối đa (%)", min_value=10.0, max_value=150.0, value=80.0, step=5.0, key="value_max_payout")
 
+    if "Vốn hóa (tỷ)" not in valuation_table.columns:
+        raise ValueError("Nguồn AnalystBro không có dữ liệu vốn hóa; không thể áp dụng điều kiện vốn hóa > 500 tỷ đồng.")
+
     value_screen = valuation_table.copy()
     value_screen = value_screen[
-        value_screen["P/E"].notna()
+        value_screen["Vốn hóa (tỷ)"].notna()
+        & (value_screen["Vốn hóa (tỷ)"] > 500)
+        & value_screen["P/E"].notna()
         & (value_screen["P/E"] > 0)
         & (value_screen["P/E"] <= max_pe)
         & value_screen["P/B"].notna()
