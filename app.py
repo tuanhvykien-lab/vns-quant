@@ -180,6 +180,34 @@ def load_prices(symbols):
 
 
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+def load_kbs_market_cap(symbol, current_price):
+    """KBS market-cap helper retained for the Long Base screen only."""
+    try:
+        response = requests.get(
+            KBS_BASE + "/stockinfo/profile/" + symbol,
+            params={"l": 1}, headers=KBS_HEADERS, timeout=20
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            return None
+        shares = None
+        for key in ("KLCPLH", "outstanding_shares", "OutstandingShares", "totalShares"):
+            raw = payload.get(key)
+            if raw not in (None, ""):
+                try:
+                    shares = float(str(raw).replace(",", ""))
+                    break
+                except (TypeError, ValueError):
+                    pass
+        if shares is None or shares <= 0 or current_price is None or current_price <= 0:
+            return None
+        return float(current_price) * shares / 1_000_000_000
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def load_cafef_value_data(symbol, current_price):
     """Fetch valuation, market cap and cash-dividend events from CafeF public company page."""
     result = {
