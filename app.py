@@ -649,9 +649,9 @@ with tab_value_dividend:
             use_container_width=True,
             hide_index=True,
             column_config={
-                "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width="small"),
-                "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width="small"),
-                "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width="small"),
+                "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width=80),
+                "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width=80),
+                "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width=80),
             }
         )
         st.download_button(
