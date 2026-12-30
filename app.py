@@ -649,9 +649,15 @@ with tab_value_dividend:
             use_container_width=True,
             hide_index=True,
             column_config={
-                "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width=80),
-                "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width=80),
-                "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width=80),
+                "Mã": st.column_config.TextColumn(width="small"),
+                "Giá": st.column_config.NumberColumn(width="small"),
+                "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width="small"),
+                "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width="small"),
+                "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width="small"),
+                "P/E": st.column_config.NumberColumn(width="small"),
+                "P/B": st.column_config.NumberColumn(width="small"),
+                "EPS": st.column_config.NumberColumn(width="small"),
+                "Vốn hóa (tỷ)": st.column_config.NumberColumn(width="small"),
             }
         )
         st.download_button(
