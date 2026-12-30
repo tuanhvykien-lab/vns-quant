@@ -474,8 +474,8 @@ with tab_long_base:
         ).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
-            "Mã", "Giá hiện tại", "Vốn hóa (tỷ)", "Pivot chờ BO", "Cách Pivot (%)",
-            "Trạng thái Pivot", "MA50 hiện tại", "Breakout 5 phiên"
+            "Mã", "Giá hiện tại", "Pivot chờ BO", "Cách Pivot (%)",
+            "Trạng thái Pivot", "Vốn hóa (tỷ)", "MA50 hiện tại", "Breakout 5 phiên"
         ]].round(2), use_container_width=True, hide_index=True)
         st.download_button(
             "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
