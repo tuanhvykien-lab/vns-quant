@@ -389,6 +389,21 @@ def analyze_long_base(symbol, frame):
         return None
 
     close = data["Close"]
+    # Pivot is the highest high of the 63 sessions before the latest session.
+    # This keeps today's price from moving the resistance level itself.
+    pivot_window = data["High"].iloc[-64:-1]
+    if len(pivot_window) < 63:
+        return None
+    pivot = float(pivot_window.max())
+    current_price = float(close.iloc[-1])
+    pivot_distance = (pivot / current_price - 1.0) * 100.0 if current_price > 0 else np.nan
+    if current_price > pivot:
+        pivot_status = "Đã BO"
+    elif pivot_distance <= 3.0:
+        pivot_status = "Sắp BO"
+    else:
+        pivot_status = "Chờ BO"
+
     # A breakout is a closing-price cross above the prior 63-session high
     # during the latest five sessions. Volume is deliberately not a condition.
     prior_63_high = data["High"].shift(1).rolling(63, min_periods=63).max()
@@ -427,6 +442,9 @@ def analyze_long_base(symbol, frame):
         ),
         "Ngày dữ liệu": data.index[-1].strftime("%d/%m/%Y"),
         "Giá hiện tại": float(close.iloc[-1]),
+        "Pivot chờ BO": pivot,
+        "Cách Pivot (%)": pivot_distance,
+        "Trạng thái Pivot": pivot_status,
         "MA50 hiện tại": float(ma50.iloc[-1]),
         "Biên độ nền (%)": base_range,
         "MA50 thay đổi 21 phiên (%)": ma50_change,
@@ -499,7 +517,8 @@ else:
     ).reset_index(drop=True)
     st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
     st.dataframe(long_base_results[[
-        "Mã", "Giá hiện tại", "MA50 hiện tại", "Breakout 5 phiên"
+        "Mã", "Giá hiện tại", "Pivot chờ BO", "Cách Pivot (%)",
+        "Trạng thái Pivot", "MA50 hiện tại", "Breakout 5 phiên"
     ]].round(2), use_container_width=True, hide_index=True)
     st.download_button(
         "Tải danh sách cổ phiếu đạt điều kiện nền CSV",
@@ -530,6 +549,13 @@ else:
             x=lb_frame.index, y=lb_frame["MA200"], mode="lines", name="MA200",
             line=dict(width=0.8)
         ))
+        pivot_level = float(long_base_results.loc[
+            long_base_results["Mã"] == lb_selected, "Pivot chờ BO"
+        ].iloc[0])
+        lb_fig.add_hline(
+            y=pivot_level, line_dash="dash", line_width=1,
+            annotation_text=f"Pivot BO: {pivot_level:,.0f}"
+        )
         lb_fig.update_layout(
             title=f"{lb_selected} – Nền tích lũy", height=310,
             xaxis_rangeslider_visible=False, hovermode="x unified",
