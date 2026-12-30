@@ -7,6 +7,7 @@ import requests
 import unicodedata
 import re
 from io import StringIO
+from lxml import html as lxml_html
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from streamlit_autorefresh import st_autorefresh
 
@@ -207,69 +208,135 @@ def load_kbs_market_cap(symbol, current_price):
         return None
 
 
-@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
-def load_cafef_value_data(symbol, current_price):
-    """Fetch valuation, market cap and cash-dividend events from CafeF public company page."""
+@st.cache_data(ttl=12 * 60 * 60, max_entries=1, show_spinner=False)
+def load_deepsfinance_dividend_symbols():
+    """Load the public Deepsfinance cash-dividend coverage list (no account/API key)."""
+    url = "https://deepsfinance.com/lich-su-co-tuc"
+    try:
+        response = requests.get(
+            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "vi,en;q=0.9"},
+            timeout=25
+        )
+        response.raise_for_status()
+        tree = lxml_html.fromstring(response.content)
+        symbols = set()
+        for href in tree.xpath("//a/@href"):
+            match = re.search(r"/(?:en/)?company/([A-Z0-9]{3})(?:[/?#]|$)", str(href), re.I)
+            if match:
+                symbols.add(match.group(1).upper())
+        if not symbols:
+            for table in pd.read_html(StringIO(response.text)):
+                for column in table.columns:
+                    for value in table[column].astype(str):
+                        match = re.match(r"\s*([A-Z0-9]{3})\b", value.upper())
+                        if match:
+                            symbols.add(match.group(1))
+        return sorted(symbols)
+    except Exception:
+        return []
+
+
+@st.cache_data(ttl=6 * 60 * 60, max_entries=250, show_spinner=False)
+def load_deepsfinance_value_data(symbol, current_price):
+    """Read TTM valuation and cash-dividend events from Deepsfinance's public company page."""
     result = {
-        "market_cap": None, "pe": None, "eps": None, "pb": None,
+        "pe": None, "eps": None, "pb": None,
+        "yearly_cash": {2024: None, 2025: None, 2026: None},
         "yearly_yields": {2024: None, 2025: None, 2026: None}
     }
     try:
-        url = f"https://cafef.vn/du-lieu/{symbol.lower()}/thong-tin-chung.chn"
+        url = f"https://deepsfinance.com/en/company/{symbol.upper()}"
         response = requests.get(
-            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "vi-VN,vi;q=0.9"},
+            url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en,vi;q=0.9"},
             timeout=20
         )
         response.raise_for_status()
-        html = response.text
-        text = re.sub(r"<[^>]+>", " ", html)
-        text = (text.replace("&nbsp;", " ").replace("&#160;", " ")
-                    .replace("&amp;", "&").replace("&#39;", "'"))
-        text = re.sub(r"\s+", " ", text)
+        tree = lxml_html.fromstring(response.content)
+        page_text = re.sub(r"\s+", " ", tree.text_content()).strip()
 
-        def number_after(pattern):
-            match = re.search(pattern, text, flags=re.I)
+        def decimal_match(pattern, integer=False):
+            match = re.search(pattern, page_text, flags=re.I)
             if not match:
                 return None
-            raw = match.group(1).replace(".", "").replace(",", ".").strip()
+            raw = match.group(1).replace(",", "") if integer else match.group(1).replace(",", ".")
             try:
                 value = float(raw)
                 return value if np.isfinite(value) else None
             except (TypeError, ValueError):
                 return None
 
-        # CafeF shows EPS and book value in thousand VND/share, market cap in VND bn.
-        eps_thousand = number_after(r"EPS\s+cơ\s+bản\s*\*?\s*\(nghìn\s*đồng\)\s*:?\s*([-\d.,]+)")
-        bvps_thousand = number_after(r"Giá\s+trị\s+sổ\s+sách\s*/\s*cp\s*\(nghìn\s*đồng\)\s*:?\s*([-\d.,]+)")
-        pe = number_after(r"P\s*/\s*E\s*:?\s*([-\d.,]+)")
-        pb = number_after(r"P\s*/\s*B\s*:?\s*([-\d.,]+)")
-        cap = number_after(r"Vốn\s+hóa\s+thị\s+trường\s*\(tỷ\s+đồng\)\s*:?\s*([-\d.,]+)")
-        eps = eps_thousand * 1000 if eps_thousand is not None else None
-        if (pe is None or pe <= 0) and eps and eps > 0 and current_price:
-            pe = float(current_price) / eps
-        if (pb is None or pb <= 0) and bvps_thousand and bvps_thousand > 0 and current_price:
-            pb = float(current_price) / (bvps_thousand * 1000)
+        result["pe"] = decimal_match(r"\bP/E\s*([0-9]+(?:[.,][0-9]+)?)\s*x")
+        result["pb"] = decimal_match(r"\bP/B\s*([0-9]+(?:[.,][0-9]+)?)\s*x")
+        result["eps"] = decimal_match(r"EPS\s*\(TTM\)\s*([\d,]+)\s*VND", integer=True)
 
-        result.update({"market_cap": cap, "pe": pe, "eps": eps, "pb": pb})
-
-        # CafeF dividend-event rows identify cash dividends and state the rate on par value.
-        events = re.finditer(
-            r"(\d{1,2}[/-]\d{1,2}[/-]20\d{2})\s*:\s*Cổ\s+tức\s+bằng\s+Tiền\s*,?\s*tỷ\s+lệ\s*([\d.,]+)\s*%",
-            text, flags=re.I
-        )
-        totals = {2024: 0.0, 2025: 0.0, 2026: 0.0}
-        for event in events:
-            dt = pd.to_datetime(event.group(1), dayfirst=True, errors="coerce")
-            try:
-                rate = float(event.group(2).replace(".", "").replace(",", "."))
-            except ValueError:
+        cash_events, stock_events = [], []
+        try:
+            tables = pd.read_html(StringIO(response.text))
+        except Exception:
+            tables = []
+        for table in tables:
+            columns = {str(column).strip().lower(): column for column in table.columns}
+            ex_col = next((original for lower, original in columns.items() if "ex-date" in lower), None)
+            div_col = next((original for lower, original in columns.items() if "dividend" in lower), None)
+            if ex_col is None or div_col is None:
                 continue
-            if pd.notna(dt) and int(dt.year) in totals and 0 < rate <= 100:
-                # 1% of 10,000 VND par value = 100 VND/share.
-                totals[int(dt.year)] += rate * 100.0
-        if current_price and current_price > 0:
-            for year, cash_per_share in totals.items():
-                if cash_per_share > 0:
+            for _, row in table.iterrows():
+                event_date = pd.to_datetime(str(row.get(ex_col, "")), errors="coerce")
+                if pd.isna(event_date) or event_date.normalize() > pd.Timestamp.now().normalize():
+                    continue
+                description = str(row.get(div_col, ""))
+                cash_match = re.search(r"VND\s*([\d,]+)\s*/\s*share\s*Cash", description, re.I)
+                stock_match = re.search(
+                    r"([\d.,]+)\s*%\s*(?:Bonus shares|Stock dividend)", description, re.I
+                )
+                if cash_match:
+                    cash_events.append((event_date.normalize(), float(cash_match.group(1).replace(",", ""))))
+                if stock_match:
+                    try:
+                        stock_events.append((event_date.normalize(), float(stock_match.group(1).replace(",", "."))))
+                    except ValueError:
+                        pass
+
+        # Fallback for pages where the dividend table is rendered without standard table markup.
+        if not cash_events and not stock_events:
+            row_pattern = re.compile(
+                r"((?:20\d{2}-\d{2}-\d{2}|[A-Za-z]{3,9}\s+\d{1,2},\s*20\d{2}))"
+                r"\s*(?:\(upcoming\))?\s*\|\s*([^|]+)",
+                re.I
+            )
+            for event in row_pattern.finditer(page_text):
+                event_date = pd.to_datetime(event.group(1), errors="coerce")
+                if pd.isna(event_date) or event_date.normalize() > pd.Timestamp.now().normalize():
+                    continue
+                description = event.group(2)
+                cash_match = re.search(r"VND\s*([\d,]+)\s*/\s*share\s*Cash", description, re.I)
+                stock_match = re.search(
+                    r"([\d.,]+)\s*%\s*(?:Bonus shares|Stock dividend)", description, re.I
+                )
+                if cash_match:
+                    cash_events.append((event_date.normalize(), float(cash_match.group(1).replace(",", ""))))
+                if stock_match:
+                    try:
+                        stock_events.append((event_date.normalize(), float(stock_match.group(1).replace(",", "."))))
+                    except ValueError:
+                        pass
+
+        totals = {2024: 0.0, 2025: 0.0, 2026: 0.0}
+        for cash_date, cash_per_share in cash_events:
+            year = int(cash_date.year)
+            if year not in totals:
+                continue
+            # Convert older-share dividend amounts to today's share count after later bonus/stock issues.
+            adjustment = 1.0
+            for stock_date, ratio_percent in stock_events:
+                if stock_date >= cash_date and ratio_percent > 0:
+                    adjustment *= 1.0 + ratio_percent / 100.0
+            totals[year] += cash_per_share / adjustment
+
+        for year, cash_per_share in totals.items():
+            if cash_per_share > 0:
+                result["yearly_cash"][year] = cash_per_share
+                if current_price and current_price > 0:
                     result["yearly_yields"][year] = cash_per_share / float(current_price) * 100.0
     except Exception:
         pass
@@ -486,7 +553,7 @@ with tab_long_base:
 
 with tab_value_dividend:
     st.header("Value + Dividend")
-    st.caption("Nguồn dữ liệu: CafeF. P/E, EPS, P/B, vốn hóa và lịch sử cổ tức tiền mặt lấy từ trang thông tin từng doanh nghiệp; tỷ suất cổ tức từng năm tính theo tỷ lệ tiền mặt/cổ phiếu chia giá hiện tại.")
+    st.caption("Nguồn: Deepsfinance (P/E, P/B, EPS và lịch sử cổ tức tiền mặt); vốn hóa tính từ giá hiện tại × số cổ phiếu lưu hành KBS. Deepsfinance công bố phạm vi HOSE và UPCoM; HNX chưa có độ phủ được xác nhận. Tỷ suất từng năm tính theo ngày giao dịch không hưởng quyền, đã quy đổi cổ tức về số cổ phiếu hiện tại. Nguồn: https://deepsfinance.com/en/nguon-du-lieu")
     f1, f2 = st.columns(2)
     with f1:
         max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
@@ -494,21 +561,26 @@ with tab_value_dividend:
         min_yield = st.slider("Tỷ suất cổ tức tối thiểu trong ít nhất một năm (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
 
     value_records = []
-    value_items = [(symbol, frame) for symbol, frame in price_map.items() if frame is not None and not frame.empty]
-    value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ CafeF…")
+    dividend_symbols = set(load_deepsfinance_dividend_symbols())
+    value_items = [(symbol, frame) for symbol, frame in price_map.items() if symbol in dividend_symbols and frame is not None and not frame.empty]
+    if not dividend_symbols:
+        st.error("Không tải được danh sách cổ phiếu có lịch sử cổ tức từ Deepsfinance; không chạy bộ lọc để tránh trả kết quả sai.")
+    elif not value_items:
+        st.warning("Danh sách cổ tức đã tải được nhưng không khớp với dữ liệu giá hiện có.")
+    value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ Deepsfinance…")
     with ThreadPoolExecutor(max_workers=6) as pool:
         data_futures = {
-            pool.submit(load_cafef_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
+            pool.submit(load_deepsfinance_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
             for symbol, frame in value_items
         }
         for done, future in enumerate(as_completed(data_futures), start=1):
             symbol, frame = data_futures[future]
             try:
                 metrics = future.result()
-                cap = metrics["market_cap"]
+                current_price = float(frame["Close"].iloc[-1])
+                cap = load_kbs_market_cap(symbol, current_price)
                 pe, eps, pb = metrics["pe"], metrics["eps"], metrics["pb"]
                 yearly_yields = metrics["yearly_yields"]
-                current_price = float(frame["Close"].iloc[-1])
                 if cap is None or cap <= 500:
                     continue
                 if pe is None or pe <= 0 or pe > max_pe:
@@ -527,7 +599,7 @@ with tab_value_dividend:
                 })
             except Exception:
                 pass
-            value_progress.progress(done / max(len(data_futures), 1), text=f"Đang xử lý CafeF… {done}/{len(data_futures)} mã")
+            value_progress.progress(done / max(len(data_futures), 1), text=f"Đang xử lý Deepsfinance… {done}/{len(data_futures)} mã")
     value_progress.empty()
 
     value_screen = pd.DataFrame(value_records)
@@ -540,7 +612,7 @@ with tab_value_dividend:
     display_columns = ["Mã", "Giá", "Cổ tức tiền mặt 2024 (%)", "Cổ tức tiền mặt 2025 (%)",
                        "Cổ tức tiền mặt 2026 (%)", "Vốn hóa (tỷ)", "P/E", "P/B", "EPS"]
     if value_screen.empty:
-        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc CafeF chưa trả đủ dữ liệu.")
+        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc Deepsfinance/KBS chưa trả đủ dữ liệu.")
     else:
         st.dataframe(value_screen[display_columns].round(2), use_container_width=True, hide_index=True)
         st.download_button(
@@ -557,5 +629,5 @@ with st.expander("Phương pháp lọc nền tích lũy"):
     - MA50 trong 21 phiên cuối của nền phải đi ngang hoặc hơi hướng lên: mức thay đổi từ 0% đến +3%.
     - Vốn hóa trên 500 tỷ đồng, tính từ số cổ phiếu lưu hành và giá hiện tại do KBS cung cấp.\n    - Giá trị giao dịch trung bình 20 phiên gần nhất (Close × Volume) tối thiểu 1 tỷ đồng/phiên.
     - Đánh dấu breakout nếu giá đóng cửa vượt lên trên đỉnh cao nhất của 63 phiên trước đó trong 5 phiên gần nhất; không yêu cầu khối lượng tăng.
-    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B, vốn hóa và sự kiện cổ tức tiền mặt từ CafeF; năm không có dữ liệu hiển thị trống, không tự suy diễn.
+    - Breakout chỉ là cột thông tin tham khảo, không tham gia điều kiện loại cổ phiếu.\n    - Value + Dividend lấy P/E, EPS, P/B và lịch sử cổ tức tiền mặt từ Deepsfinance; vốn hóa tính từ số cổ phiếu lưu hành KBS × giá hiện tại. Danh sách cổ phiếu có lịch sử cổ tức được lấy từ trang công khai Deepsfinance; phạm vi đã công bố là HOSE và UPCoM, chưa xác nhận độ phủ HNX. Năm không có dữ liệu hiển thị trống, không tự suy diễn.
     """)
