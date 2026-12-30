@@ -243,26 +243,57 @@ def analyze_long_base(symbol, frame):
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def load_vnindex_close():
-    """Load VN-Index daily closes from Yahoo Finance for relative-strength comparison."""
-    raw = yf.download(
-        "^VNINDEX", period="3y", interval="1d", auto_adjust=True,
-        progress=False, threads=False, timeout=30
-    )
-    if raw is None or raw.empty:
+    """Load VN-Index from KBS public index candles first, Yahoo Finance as fallback."""
+    end_date = pd.Timestamp.now().normalize()
+    start_date = end_date - pd.Timedelta(days=900)
+    params = {
+        "sdate": start_date.strftime("%d-%m-%Y"),
+        "edate": end_date.strftime("%d-%m-%Y"),
+    }
+
+    # KBS supports historical index candles at /index/VNINDEX/data_day.
+    try:
+        response = requests.get(
+            KBS_BASE + "/index/VNINDEX/data_day",
+            params=params, headers=KBS_HEADERS, timeout=25
+        )
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload.get("data_day", payload.get("data", [])) if isinstance(payload, dict) else payload
+        if rows:
+            frame = pd.DataFrame(rows)
+            if "t" in frame.columns and "c" in frame.columns:
+                frame["Date"] = pd.to_datetime(frame["t"], errors="coerce")
+                frame["Close"] = pd.to_numeric(frame["c"], errors="coerce")
+                series = frame.dropna(subset=["Date", "Close"]).set_index("Date")["Close"].sort_index()
+                if len(series) >= 65:
+                    return series
+    except Exception:
+        pass
+
+    # Fallback to Yahoo Finance if KBS is temporarily unavailable.
+    try:
+        raw = yf.download(
+            "^VNINDEX", period="3y", interval="1d", auto_adjust=True,
+            progress=False, threads=False, timeout=30
+        )
+        if raw is None or raw.empty:
+            return pd.Series(dtype=float)
+        if isinstance(raw.columns, pd.MultiIndex):
+            if "Close" not in raw.columns.get_level_values(0):
+                return pd.Series(dtype=float)
+            close = raw["Close"]
+            if isinstance(close, pd.DataFrame):
+                close = close.iloc[:, 0]
+        else:
+            if "Close" not in raw.columns:
+                return pd.Series(dtype=float)
+            close = raw["Close"]
+        close = pd.to_numeric(close, errors="coerce").dropna()
+        close.index = pd.to_datetime(close.index).tz_localize(None)
+        return close.sort_index()
+    except Exception:
         return pd.Series(dtype=float)
-    if isinstance(raw.columns, pd.MultiIndex):
-        if "Close" not in raw.columns.get_level_values(0):
-            return pd.Series(dtype=float)
-        close = raw["Close"]
-        if isinstance(close, pd.DataFrame):
-            close = close.iloc[:, 0]
-    else:
-        if "Close" not in raw.columns:
-            return pd.Series(dtype=float)
-        close = raw["Close"]
-    close = pd.to_numeric(close, errors="coerce").dropna()
-    close.index = pd.to_datetime(close.index)
-    return close.sort_index()
 
 
 def analyze_trend_following(symbol, frame, vnindex_close):
