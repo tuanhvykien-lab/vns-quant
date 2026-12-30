@@ -423,10 +423,14 @@ with tab_long_base:
     if long_base_results.empty:
         st.info("Chưa tìm thấy mã đáp ứng đầy đủ các điều kiện nền tích lũy.")
     else:
+        status_order = {"Đã BO": 0, "Sắp BO": 1, "Chờ BO": 2}
+        long_base_results["_Thứ tự trạng thái"] = (
+            long_base_results["Trạng thái Pivot"].map(status_order).fillna(99)
+        )
         long_base_results = long_base_results.sort_values(
-            ["GTGD TB20 (tỷ)", "Biên độ nền (%)"],
-            ascending=[False, True]
-        ).reset_index(drop=True)
+            ["_Thứ tự trạng thái", "GTGD TB20 (tỷ)", "Biên độ nền (%)"],
+            ascending=[True, False, True]
+        ).drop(columns=["_Thứ tự trạng thái"]).reset_index(drop=True)
         st.metric("Số cổ phiếu đạt điều kiện nền", len(long_base_results))
         st.dataframe(long_base_results[[
             "Mã", "Giá hiện tại", "Pivot chờ BO", "Cách Pivot (%)",
