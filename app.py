@@ -117,7 +117,7 @@ def load_kbs_market_cap(symbol, current_price):
 
 def _flatten_kbs_rows(payload):
     if isinstance(payload, dict):
-        for key in ("data", "items", "events", "result"):
+        for key in ("data", "items", "events", "result", "Content", "content"):
             if key in payload and isinstance(payload[key], (list, dict)):
                 return _flatten_kbs_rows(payload[key])
         return [payload]
