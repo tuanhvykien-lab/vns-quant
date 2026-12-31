@@ -84,6 +84,9 @@ def load_board(board: str):
 def main():
     st.title("📊 VNS Quant – Phân loại xu hướng")
     st.caption("Nguồn dữ liệu: AnalystBro. Chỉ phân loại cổ phiếu theo 3 trạng thái Uptrend, Breakout và Sideway; không áp dụng bộ lọc giá, vốn hóa hoặc thanh khoản.")
+    # Hiển thị bộ lọc Long Base độc lập trước khi tải AnalystBro,
+    # để lỗi nguồn dữ liệu chính không chặn giao diện Long Base.
+    render_kbs_long_base()
     if st.button("↻ Làm mới dữ liệu", type="primary"):
         st.cache_data.clear()
         st.rerun()
@@ -186,7 +189,6 @@ def main():
 - Loại mã nếu xu hướng ngày HOẶC xu hướng tuần có trạng thái Down/Downtrend/Bearish.\n- Không tự tính lại chỉ báo; giữ nguyên trạng thái do AnalystBro công bố.
         """)
     st.caption("Nguồn: " + " • ".join(f"[{b}]({u})" for b, u in BOARDS.items()))
-    render_kbs_long_base()
 
 
 
