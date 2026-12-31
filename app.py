@@ -119,8 +119,10 @@ def main():
     is_down = (
         daily_trend.str.contains("down", regex=False, na=False)
         | daily_trend.str.contains("bearish", regex=False, na=False)
+        | daily_trend.str.fullmatch(r"[-–—−]", na=False)
         | weekly_trend.str.contains("down", regex=False, na=False)
         | weekly_trend.str.contains("bearish", regex=False, na=False)
+        | weekly_trend.str.fullmatch(r"[-–—−]", na=False)
     )
     data = data[
         data["Nhóm"].isin(["Uptrend", "Breakout", "Sideway"]) & ~is_down
