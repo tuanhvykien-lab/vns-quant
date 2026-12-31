@@ -1,12 +1,10 @@
 import re
-import json
 from io import StringIO
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 import requests
 import streamlit as st
-import streamlit.components.v1 as components
 
 st.set_page_config(page_title="VNS Quant – Market Status", page_icon="📊", layout="wide")
 
@@ -179,58 +177,6 @@ def main():
             "text/csv",
         )
 
-        st.divider()
-        st.subheader("Biểu đồ kỹ thuật")
-        chart_rows = result[["Mã", "Sàn"]].drop_duplicates()
-        chart_options = list(chart_rows.itertuples(index=False, name=None))
-        selected_chart = st.selectbox(
-            "Chọn cổ phiếu xem biểu đồ",
-            chart_options,
-            format_func=lambda item: f"{item[0]} ({item[1]})",
-            key="chart_symbol",
-        )
-        chart_interval = st.radio(
-            "Khung thời gian",
-            ["Ngày", "Tuần"],
-            horizontal=True,
-            key="chart_interval",
-        )
-        exchange_prefix = {"HOSE": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM"}
-        tv_symbol = f"{exchange_prefix.get(selected_chart[1], selected_chart[1])}:{selected_chart[0]}"
-        interval_code = "D" if chart_interval == "Ngày" else "W"
-        widget_config = {
-            "autosize": True,
-            "symbol": tv_symbol,
-            "interval": interval_code,
-            "range": "6M",
-            "timezone": "Asia/Ho_Chi_Minh",
-            "theme": "light",
-            "style": "1",
-            "locale": "vi_VN",
-            "allow_symbol_change": True,
-            "withdateranges": True,
-            "hide_side_toolbar": False,
-            "details": True,
-            "hotlist": False,
-            "calendar": False,
-            "studies": [
-                {"id": "MASimple@tv-basicstudies", "inputs": {"length": 20}},
-                {"id": "MASimple@tv-basicstudies", "inputs": {"length": 50}},
-                "Volume@tv-basicstudies",
-            ],
-            "support_host": "https://www.tradingview.com",
-        }
-        config_json = json.dumps(widget_config, ensure_ascii=False)
-        chart_html = f"""
-        <div class="tradingview-widget-container" style="height:850px;width:100%">
-          <div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>
-          <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-            {config_json}
-          </script>
-        </div>
-        """
-        components.html(chart_html, height=870, scrolling=False)
-        st.caption("Biểu đồ do TradingView cung cấp; dữ liệu biểu đồ độc lập với bảng phân loại AnalystBro.")
 
     with st.expander("Quy tắc phân loại"):
         st.markdown("""
