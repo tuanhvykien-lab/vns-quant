@@ -265,7 +265,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     if not (-2.0 <= ma50_slope <= 8.0):
         return None
 
-    # Nền 60–120 phiên, biên độ từ đáy đến đỉnh không quá 35%.
+    # Nền 60–120 phiên, biên độ từ đáy đến đỉnh không quá 25%.
     breakout_idx = None
     base_range = None
     for idx in range(max(120, len(d) - 5), len(d)):
@@ -278,7 +278,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         if pd.isna(base_low) or base_low <= 0:
             continue
         width = (base_high / base_low - 1) * 100
-        if width <= 35 and close.iloc[idx] > base_high:
+        if width <= 25 and close.iloc[idx] > base_high:
             breakout_idx, base_range = idx, width
     if breakout_idx is None:
         return None
@@ -299,7 +299,7 @@ def render_kbs_long_base():
         st.caption("Bộ lọc độc lập với bảng AnalystBro phía trên. Chỉ quét khi bấm nút; lỗi KBS không làm dừng bộ lọc hiện tại.")
         st.markdown("""
 **Điều kiện thử nghiệm**
-- Nền tích lũy 60–120 phiên (xấp xỉ 3–6 tháng), biên độ nền tối đa 35%.
+- Nền tích lũy 60–120 phiên (xấp xỉ 3–6 tháng), biên độ nền tối đa 25%.
 - Breakout trong 5 phiên gần nhất, giá đóng cửa vượt đỉnh nền.
 - Không xét điều kiện khối lượng phiên breakout.
 - Giá trị giao dịch trung bình 20 phiên tối thiểu 500 triệu đồng/ngày.
