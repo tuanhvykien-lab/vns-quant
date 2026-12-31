@@ -186,6 +186,7 @@ def main():
 - Loại mã nếu xu hướng ngày HOẶC xu hướng tuần có trạng thái Down/Downtrend/Bearish.\n- Không tự tính lại chỉ báo; giữ nguyên trạng thái do AnalystBro công bố.
         """)
     st.caption("Nguồn: " + " • ".join(f"[{b}]({u})" for b, u in BOARDS.items()))
+    render_kbs_long_base()
 
 
 
@@ -363,8 +364,6 @@ def render_kbs_long_base():
                     "text/csv",
                     key="download_kbs_long_base",
                 )
-
-    render_kbs_long_base()
 
 if __name__ == "__main__":
     main()
