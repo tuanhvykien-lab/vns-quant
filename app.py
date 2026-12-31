@@ -221,14 +221,14 @@ def main():
         }
         config_json = json.dumps(widget_config, ensure_ascii=False)
         chart_html = f"""
-        <div class="tradingview-widget-container" style="height:620px;width:100%">
+        <div class="tradingview-widget-container" style="height:850px;width:100%">
           <div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>
           <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
             {config_json}
           </script>
         </div>
         """
-        components.html(chart_html, height=640, scrolling=False)
+        components.html(chart_html, height=870, scrolling=False)
         st.caption("Biểu đồ do TradingView cung cấp; dữ liệu biểu đồ độc lập với bảng phân loại AnalystBro.")
 
     with st.expander("Quy tắc phân loại"):
