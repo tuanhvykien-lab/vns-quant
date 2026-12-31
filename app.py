@@ -131,6 +131,14 @@ def main():
     # Chỉ giữ cổ phiếu có giá đóng cửa lớn hơn 15.000 VND.
     data = data[data["Giá đóng cửa"] > 15000].copy()
 
+    # Chỉ giữ cổ phiếu có mức thanh khoản High.
+    if "Thanh khoản" in data.columns:
+        liquidity = data["Thanh khoản"].astype(str).str.strip().str.casefold()
+        data = data[liquidity == "high"].copy()
+    else:
+        st.error("Dữ liệu AnalystBro không có cột Thanh khoản; không thể áp dụng điều kiện High.")
+        st.stop()
+
     eligible = data.copy()
 
     order = ["Uptrend", "Breakout", "Sideway"]
