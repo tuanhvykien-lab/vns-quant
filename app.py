@@ -254,7 +254,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     d = hist.copy().reset_index(drop=True)
     close, high, low, volume = d["Đóng cửa"], d["Cao"], d["Thấp"], d["Khối lượng"]
     value20 = (close * volume).tail(20).mean()
-    if pd.isna(value20) or value20 < 2_000_000_000:
+    if pd.isna(value20) or value20 < 500_000_000:
         return None
 
     # MA50 đi ngang hoặc hơi hướng lên: độ dốc 20 phiên nằm trong khoảng -2% đến +8%.
@@ -268,7 +268,6 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     # Nền 60–120 phiên, biên độ từ đáy đến đỉnh không quá 35%.
     breakout_idx = None
     base_range = None
-    vol_ratio = None
     for idx in range(max(120, len(d) - 5), len(d)):
         start = max(0, idx - 120)
         base = d.iloc[start:idx]
@@ -279,11 +278,8 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         if pd.isna(base_low) or base_low <= 0:
             continue
         width = (base_high / base_low - 1) * 100
-        avg_vol = volume.iloc[max(0, idx - 20):idx].mean()
-        if width <= 35 and close.iloc[idx] > base_high and avg_vol > 0:
-            vr = volume.iloc[idx] / avg_vol
-            if vr >= 1.5:
-                breakout_idx, base_range, vol_ratio = idx, width, vr
+        if width <= 35 and close.iloc[idx] > base_high:
+            breakout_idx, base_range = idx, width
     if breakout_idx is None:
         return None
 
@@ -294,7 +290,6 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         "Giá đóng cửa": round(float(close.iloc[-1]), 2),
         "GTGD TB 20 phiên (tỷ)": round(float(value20 / 1e9), 2),
         "Biên độ nền (%)": round(float(base_range), 1),
-        "KL phiên BO / TB20": round(float(vol_ratio), 2),
         "MA50": "Đi ngang / hướng lên",
         "Độ dốc MA50 20P (%)": round(float(ma50_slope), 2),
     }
@@ -306,8 +301,8 @@ def render_kbs_long_base():
 **Điều kiện thử nghiệm**
 - Nền tích lũy 60–120 phiên (xấp xỉ 3–6 tháng), biên độ nền tối đa 35%.
 - Breakout trong 5 phiên gần nhất, giá đóng cửa vượt đỉnh nền.
-- Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó.
-- Giá trị giao dịch trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày.
+- Không xét điều kiện khối lượng phiên breakout.
+- Giá trị giao dịch trung bình 20 phiên tối thiểu 500 triệu đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên; không dùng MA200.
         """)
         if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
@@ -354,7 +349,7 @@ def render_kbs_long_base():
             if result.empty:
                 st.warning("Chưa tìm thấy mã đạt toàn bộ điều kiện Long Base theo dữ liệu KBS hiện tại.")
             else:
-                result = result.sort_values(["GTGD TB 20 phiên (tỷ)", "KL phiên BO / TB20"], ascending=False)
+                result = result.sort_values(["GTGD TB 20 phiên (tỷ)"], ascending=False)
                 st.success(f"Tìm thấy {len(result)} cổ phiếu Long Base.")
                 st.dataframe(result, use_container_width=True, hide_index=True)
                 st.download_button(
