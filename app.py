@@ -112,7 +112,17 @@ def main():
         st.stop()
 
     data = pd.concat(frames, ignore_index=True)
-    data = data[data["Nhóm"].isin(["Uptrend", "Breakout", "Sideway"])].copy()
+
+    # Loại mọi mã có xu hướng giảm ở khung ngày HOẶC tuần.
+    daily_trend = data.get("Xu hướng ngày", pd.Series("", index=data.index)).astype(str).str.strip().str.lower()
+    weekly_trend = data.get("Xu hướng tuần", pd.Series("", index=data.index)).astype(str).str.strip().str.lower()
+    is_down = (
+        daily_trend.str.contains(r"\\bdown\\b|downtrend|bearish", regex=True, na=False)
+        | weekly_trend.str.contains(r"\\bdown\\b|downtrend|bearish", regex=True, na=False)
+    )
+    data = data[
+        data["Nhóm"].isin(["Uptrend", "Breakout", "Sideway"]) & ~is_down
+    ].copy()
 
     eligible = data.copy()
 
@@ -157,7 +167,7 @@ def main():
 - **Breakout:** AnalystBro ghi Phase = Breakout.
 - **Uptrend:** AnalystBro ghi Phase = Uptrend hoặc Trend (daily) = Up.
 - **Sideway:** AnalystBro ghi Phase = Range hoặc Trend (daily) = Sideways.
-- Không tự tính lại chỉ báo; giữ nguyên trạng thái do AnalystBro công bố.
+- Loại mã nếu xu hướng ngày HOẶC xu hướng tuần có trạng thái Down/Downtrend/Bearish.\n- Không tự tính lại chỉ báo; giữ nguyên trạng thái do AnalystBro công bố.
         """)
     st.caption("Nguồn: " + " • ".join(f"[{b}]({u})" for b, u in BOARDS.items()))
 
