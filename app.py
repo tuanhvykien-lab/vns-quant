@@ -179,79 +179,6 @@ def _flatten_kbs_rows(payload):
         return out
     return []
 
-@st.cache_data(ttl=6 * 60 * 60, max_entries=250, show_spinner=False)
-def load_kbs_value_data(symbol, current_price):
-    """Read valuation ratios and cash-dividend events from KBS public endpoints."""
-    result = {
-        "pe": None, "eps": None, "pb": None,
-        "yearly_cash": {2024: None, 2025: None, 2026: None},
-        "yearly_yields": {2024: None, 2025: None, 2026: None},
-    }
-    try:
-        ratio_payload = _kbs_json(
-            f"{KBS_BASE}/stock/finance-info/{symbol}",
-            {"type": "CSTC", "termtype": 2, "termType": 2, "code": symbol,
-             "page": 1, "pageSize": 4, "unit": 1, "languageid": 1}
-        )
-        ratio_rows = _flatten_kbs_rows(ratio_payload)
-        for row in ratio_rows:
-            if not isinstance(row, dict):
-                continue
-            name = " ".join(str(row.get(k, "")) for k in ("Name", "NameEn", "name", "nameEn", "ReportComponentName"))
-            norm = name.lower().replace(" ", "").replace("_", "")
-            value = row.get("Value1", row.get("value1", row.get("value")))
-            try:
-                value = float(str(value).replace(",", "")) if value not in (None, "") else None
-            except (TypeError, ValueError):
-                value = None
-            if value is None:
-                continue
-            if result["pe"] is None and ("p/e" in norm or "price/earnings" in norm or "pe(" in norm):
-                result["pe"] = value
-            elif result["pb"] is None and ("p/b" in norm or "price/book" in norm):
-                result["pb"] = value
-            elif result["eps"] is None and ("eps" in norm or "earningpershare" in norm or "lãicơbảntrêncổphiếu" in norm):
-                result["eps"] = value
-
-        event_payload = _kbs_json(
-            f"{KBS_BASE}/stockinfo/event/{symbol}",
-            {"l": 1, "p": 1, "s": 100, "eID": 2}
-        )
-        events = _flatten_kbs_rows(event_payload)
-        totals = {2024: 0.0, 2025: 0.0, 2026: 0.0}
-        for event in events:
-            if not isinstance(event, dict):
-                continue
-            text_blob = " ".join(str(v) for v in event.values() if isinstance(v, (str, int, float)))
-            date_value = next((event.get(k) for k in ("ExDate", "exDate", "EventDate", "eventDate", "Date", "date", "AD") if event.get(k)), None)
-            event_date = pd.to_datetime(date_value, errors="coerce", dayfirst=True)
-            if pd.isna(event_date) or event_date.normalize() > pd.Timestamp.now().normalize() or event_date.year not in totals:
-                continue
-            low = text_blob.lower()
-            if not any(word in low for word in ("tiền", "cash", "đồng/cp", "vnd/cp", "cổ tức")):
-                continue
-            # Accept explicit cash amount per share or percentage of par value (10% = 1,000 VND/share).
-            amount_match = re.search(r"([\d.,]+)\s*(?:đồng|vnd)\s*/?\s*(?:cổ phiếu|cp|share)", text_blob, re.I)
-            percent_match = re.search(r"([\d.,]+)\s*%", text_blob)
-            amount = None
-            if amount_match:
-                amount = float(amount_match.group(1).replace(",", "").replace(".", ""))
-            elif percent_match and any(word in low for word in ("tiền", "cash")):
-                amount = float(percent_match.group(1).replace(",", ".")) * 100
-            if amount and amount > 0:
-                paid_value = next((event.get(k) for k in ("PaymentDate", "paymentDate", "PaidDate", "paidDate") if event.get(k)), None)
-                paid_date = pd.to_datetime(paid_value, errors="coerce", dayfirst=True) if paid_value else pd.NaT
-                if pd.notna(paid_date) and paid_date.normalize() <= pd.Timestamp.now().normalize():
-                    totals[int(event_date.year)] += amount
-        for year, cash in totals.items():
-            if cash > 0:
-                result["yearly_cash"][year] = cash
-                if current_price and current_price > 0:
-                    result["yearly_yields"][year] = cash / float(current_price) * 100
-    except Exception:
-        pass
-    return result
-
 def analyze_long_base(symbol, frame):
     """Screen the latest 63-session accumulation base and label recent breakouts."""
     if frame is None or len(frame) < 150:
@@ -372,9 +299,7 @@ m1.metric("Mã có dữ liệu giá", len(price_map))
 m2.metric("Thiếu dữ liệu", len(failed))
 m3.metric("Tổng mã 3 sàn", len(UNIVERSE))
 
-tab_long_base, tab_value_dividend = st.tabs(["Long Base", "Value + Dividend"])
-
-with tab_long_base:
+with st.container():
     st.header("Long Base")
     long_base_records = []
     lb_progress = st.progress(0, text="Đang lọc nền tích lũy…")
@@ -450,127 +375,6 @@ with tab_long_base:
             st.plotly_chart(lb_fig, use_container_width=True)
         except Exception as exc:
             st.warning(f"Không thể vẽ biểu đồ: {exc}")
-
-with tab_value_dividend:
-    st.header("Value + Dividend")
-    st.caption("Nguồn dữ liệu: KBS công khai (giá, danh sách mã, vốn hóa, chỉ số tài chính và sự kiện cổ tức).")
-    f1, f2 = st.columns(2)
-    with f1:
-        max_pe = st.slider("P/E tối đa", min_value=3.0, max_value=20.0, value=10.0, step=0.5, key="value_max_pe")
-    with f2:
-        min_yield = st.slider("Tỷ suất cổ tức tối thiểu trong ít nhất một năm (%)", min_value=0.0, max_value=20.0, value=7.0, step=0.5, key="value_min_yield")
-
-    value_records = []
-    dividend_symbols = set(load_market_universe()[0])
-    value_items = [(symbol, frame) for symbol, frame in price_map.items() if symbol in dividend_symbols and frame is not None and not frame.empty]
-    if not dividend_symbols:
-        st.error("Không tải được danh sách cổ phiếu có lịch sử cổ tức từ KBS; không chạy bộ lọc để tránh trả kết quả sai.")
-    elif not value_items:
-        st.warning("Danh sách cổ tức đã tải được nhưng không khớp với dữ liệu giá hiện có.")
-    value_progress = st.progress(0, text="Đang lấy dữ liệu định giá và cổ tức từ KBS…")
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        data_futures = {
-            pool.submit(load_kbs_value_data, symbol, float(frame["Close"].iloc[-1])): (symbol, frame)
-            for symbol, frame in value_items
-        }
-        for done, future in enumerate(as_completed(data_futures), start=1):
-            symbol, frame = data_futures[future]
-            try:
-                metrics = future.result()
-                current_price = float(frame["Close"].iloc[-1])
-                cap = load_kbs_market_cap(symbol, current_price)
-                pe, eps, pb = metrics["pe"], metrics["eps"], metrics["pb"]
-                yearly_yields = metrics["yearly_yields"]
-                if cap is None or cap <= 500:
-                    continue
-                if pe is None or pe <= 0 or pe > max_pe:
-                    continue
-                if eps is None or eps <= 3000:
-                    continue
-                valid_yields = [v for v in yearly_yields.values() if v is not None]
-                if not valid_yields or max(valid_yields) < min_yield:
-                    continue
-                yearly_cash = metrics["yearly_cash"]
-                latest_dividend_year = next(
-                    (year for year in (2026, 2025, 2024) if yearly_cash[year] is not None),
-                    None
-                )
-                latest_yield = (
-                    yearly_yields[latest_dividend_year]
-                    if latest_dividend_year is not None else None
-                )
-                value_records.append({
-                    "Mã": symbol, "Giá": current_price,
-                    "Cổ tức 2024": (f"{yearly_cash[2024]:,.0f}" if yearly_cash[2024] is not None else "—"),
-                    "Cổ tức 2025": (f"{yearly_cash[2025]:,.0f}" if yearly_cash[2025] is not None else "—"),
-                    "Cổ tức 2026": (f"{yearly_cash[2026]:,.0f}" if yearly_cash[2026] is not None else "—"),
-                    "Tỷ suất cổ tức (%)": latest_yield,
-                    "_Tỷ suất 2024": yearly_yields[2024],
-                    "_Tỷ suất 2025": yearly_yields[2025],
-                    "_Tỷ suất 2026": yearly_yields[2026],
-                    "Vốn hóa (tỷ)": cap, "P/E": pe, "P/B": pb, "EPS": eps,
-                })
-            except Exception:
-                pass
-            value_progress.progress(done / max(len(data_futures), 1), text=f"Đang xử lý KBS… {done}/{len(data_futures)} mã")
-    value_progress.empty()
-
-    value_screen = pd.DataFrame(value_records)
-    if not value_screen.empty:
-        value_screen["_Cổ tức cao nhất"] = value_screen[
-            ["_Tỷ suất 2024", "_Tỷ suất 2025", "_Tỷ suất 2026"]
-        ].max(axis=1, skipna=True)
-        value_screen = value_screen.sort_values(
-            ["_Cổ tức cao nhất", "P/E"], ascending=[False, True]
-        ).drop(columns=["_Cổ tức cao nhất"]).reset_index(drop=True)
-    st.metric("Số cổ phiếu đạt Value + Dividend", len(value_screen))
-    with st.expander("Kiểm tra dữ liệu KBS mẫu: VNM, PAN, PHR"):
-        sample_rows = []
-        for sample_symbol in ("VNM", "PAN", "PHR"):
-            sample_frame = price_map.get(sample_symbol)
-            if sample_frame is None or sample_frame.empty:
-                continue
-            sample_price = float(sample_frame["Close"].iloc[-1])
-            sample_data = load_kbs_value_data(sample_symbol, sample_price)
-            sample_rows.append({
-                "Mã": sample_symbol, "Giá": sample_price,
-                "P/E": sample_data["pe"], "P/B": sample_data["pb"], "EPS": sample_data["eps"],
-                "Cổ tức 2024 (đ/cp)": sample_data["yearly_cash"][2024],
-                "Cổ tức 2025 (đ/cp)": sample_data["yearly_cash"][2025],
-                "Cổ tức 2026 (đ/cp)": sample_data["yearly_cash"][2026],
-                "Vốn hóa (tỷ)": load_kbs_market_cap(sample_symbol, sample_price)
-            })
-        if sample_rows:
-            st.dataframe(pd.DataFrame(sample_rows).round(2), use_container_width=True, hide_index=True)
-        else:
-            st.caption("Chưa có dữ liệu giá của VNM, PAN hoặc PHR để đối chiếu.")
-    display_columns = ["Mã", "Giá", "Cổ tức 2024", "Cổ tức 2025",
-                       "Cổ tức 2026", "Tỷ suất cổ tức (%)", "P/E", "P/B", "EPS", "Vốn hóa (tỷ)"]
-    if value_screen.empty:
-        st.info("Chưa có mã nào đáp ứng đồng thời các ngưỡng hoặc KBS chưa trả đủ dữ liệu.")
-    else:
-        st.dataframe(
-            value_screen[display_columns].round(2),
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "Mã": st.column_config.TextColumn(width="small"),
-                "Giá": st.column_config.NumberColumn(width="small"),
-                "Cổ tức 2024": st.column_config.TextColumn(label="Cổ tức 2024", width="small"),
-                "Cổ tức 2025": st.column_config.TextColumn(label="Cổ tức 2025", width="small"),
-                "Cổ tức 2026": st.column_config.TextColumn(label="Cổ tức 2026", width="small"),
-                "Tỷ suất cổ tức (%)": st.column_config.NumberColumn(label="Tỷ suất cổ tức (%)", width="small", format="%.2f%%"),
-                "P/E": st.column_config.NumberColumn(width="small"),
-                "P/B": st.column_config.NumberColumn(width="small"),
-                "EPS": st.column_config.NumberColumn(width="small"),
-                "Vốn hóa (tỷ)": st.column_config.NumberColumn(width="small"),
-            }
-        )
-        st.download_button(
-            "Tải danh sách Value + Dividend CSV",
-            value_screen.to_csv(index=False).encode("utf-8-sig"),
-            "vns_quant_value_dividend.csv", "text/csv", key="value_dividend_csv"
-        )
 
 with st.expander("Phương pháp lọc nền tích lũy"):
     st.markdown("""
