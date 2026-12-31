@@ -250,16 +250,14 @@ def kbs_history(symbol: str, start_date: str, end_date: str):
     return df.sort_values("Ngày").drop_duplicates("Ngày").reset_index(drop=True)
 
 def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
-    # Cần tối thiểu 6 tháng dữ liệu để đánh giá nền tích lũy 3–6 tháng.
     if hist is None or len(hist) < 125:
         return None
     d = hist.copy().reset_index(drop=True)
-    close, high, low, volume = d["Đóng cửa"], d["Cao"], d["Thấp"], d["Khối lượng"]
-    value20 = (close * volume).tail(20).mean()
+    close = d["Đóng cửa"]
+    value20 = (close * d["Khối lượng"]).tail(20).mean()
     if pd.isna(value20) or value20 < 500_000_000:
         return None
 
-    # MA50 đi ngang hoặc hơi hướng lên: độ dốc 20 phiên nằm trong khoảng -2% đến +8%.
     ma50 = close.rolling(50).mean()
     if pd.isna(ma50.iloc[-1]) or pd.isna(ma50.iloc[-21]) or ma50.iloc[-21] <= 0:
         return None
@@ -267,29 +265,57 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     if not (-2.0 <= ma50_slope <= 8.0):
         return None
 
-    # Nền 60–120 phiên, biên độ từ đáy đến đỉnh không quá 25%.
-    breakout_idx = None
-    base_range = None
+    # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 5 phiên gần nhất.
+    breakout = None
     for idx in range(max(120, len(d) - 5), len(d)):
-        start = max(0, idx - 120)
-        base = d.iloc[start:idx]
-        if len(base) < 60:
-            continue
-        base_low = base["Thấp"].min()
-        base_high = base["Cao"].max()
-        if pd.isna(base_low) or base_low <= 0:
-            continue
-        width = (base_high / base_low - 1) * 100
-        if width <= 25 and close.iloc[idx] > base_high:
-            breakout_idx, base_range = idx, width
-    if breakout_idx is None:
-        return None
+        candidates = []
+        for base_len in range(60, 121):
+            base = d.iloc[idx - base_len:idx]
+            if len(base) != base_len:
+                continue
+            base_low, base_high = base["Thấp"].min(), base["Cao"].max()
+            if pd.isna(base_low) or base_low <= 0:
+                continue
+            width = (base_high / base_low - 1) * 100
+            if width <= 25 and close.iloc[idx] > base_high:
+                candidates.append((width, base_high, base_len))
+        if candidates:
+            breakout = (idx, min(candidates, key=lambda x: x[0]))
+            break
+
+    if breakout:
+        idx, (base_range, base_high, base_len) = breakout
+        status = "Đã BO"
+        breakout_date = d.loc[idx, "Ngày"].strftime("%d/%m/%Y")
+        distance = (float(close.iloc[-1]) / float(base_high) - 1) * 100
+    else:
+        # Chờ BO: nền kết thúc trước 5 phiên gần nhất; giá đang cách đỉnh nền 0–5%.
+        idx = len(d) - 1
+        candidates = []
+        for base_len in range(60, 121):
+            base = d.iloc[idx - base_len - 5:idx - 5]
+            if len(base) != base_len:
+                continue
+            base_low, base_high = base["Thấp"].min(), base["Cao"].max()
+            if pd.isna(base_low) or base_low <= 0:
+                continue
+            width = (base_high / base_low - 1) * 100
+            gap = (float(close.iloc[-1]) / float(base_high) - 1) * 100
+            if width <= 25 and -5.0 <= gap <= 0:
+                candidates.append((width, base_high, base_len, gap))
+        if not candidates:
+            return None
+        base_range, base_high, base_len, distance = min(candidates, key=lambda x: x[0])
+        status, breakout_date = "Chờ BO", "—"
 
     return {
+        "Trạng thái": status,
         "Mã": symbol,
         "Sàn": exchange,
-        "Ngày breakout": d.loc[breakout_idx, "Ngày"].strftime("%d/%m/%Y"),
+        "Ngày breakout": breakout_date,
         "Giá đóng cửa": round(float(close.iloc[-1]), 2),
+        "Cách đỉnh nền (%)": round(float(distance), 2),
+        "Độ dài nền (phiên)": int(base_len),
         "GTGD TB 20 phiên (tỷ)": round(float(value20 / 1e9), 2),
         "Biên độ nền (%)": round(float(base_range), 1),
         "MA50": "Đi ngang / hướng lên",
@@ -301,9 +327,9 @@ def render_kbs_long_base():
         st.caption("Bộ lọc độc lập với bảng AnalystBro phía trên. Chỉ quét khi bấm nút; lỗi KBS không làm dừng bộ lọc hiện tại.")
         st.markdown("""
 **Điều kiện thử nghiệm**
-- Nền tích lũy 60–120 phiên (xấp xỉ 3–6 tháng), biên độ nền tối đa 25%.
-- Breakout trong 5 phiên gần nhất, giá đóng cửa vượt đỉnh nền.
-- Không xét điều kiện khối lượng phiên breakout.
+- Nền tích lũy 60–120 phiên, biên độ nền tối đa 25%.
+- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 5 phiên gần nhất.
+- **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - Giá trị giao dịch trung bình 20 phiên tối thiểu 500 triệu đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên; không dùng MA200.
         """)
@@ -349,18 +375,26 @@ def render_kbs_long_base():
             st.caption(f"Nguồn: KBS • Tổng mã: {total} • Lỗi mã riêng lẻ: {failed} • Quét lúc: {scanned_at}")
             result = st.session_state.get("kbs_long_base_results", pd.DataFrame())
             if result.empty:
-                st.warning("Chưa tìm thấy mã đạt toàn bộ điều kiện Long Base theo dữ liệu KBS hiện tại.")
+                st.warning("Chưa tìm thấy mã đạt điều kiện Long Base theo dữ liệu KBS hiện tại.")
             else:
                 result = result.sort_values(["GTGD TB 20 phiên (tỷ)"], ascending=False)
-                st.success(f"Tìm thấy {len(result)} cổ phiếu Long Base.")
-                st.dataframe(result, use_container_width=True, hide_index=True)
-                st.download_button(
-                    "Tải danh sách Long Base (CSV)",
-                    result.to_csv(index=False).encode("utf-8-sig"),
-                    "vns_quant_long_base_kbs.csv",
-                    "text/csv",
-                    key="download_kbs_long_base",
-                )
+                for status, heading, slug in [
+                    ("Đã BO", "🚀 Đã BO trong 5 phiên gần nhất", "da_bo"),
+                    ("Chờ BO", "⏳ Chờ BO – cách đỉnh nền tối đa 5%", "cho_bo"),
+                ]:
+                    subset = result[result["Trạng thái"] == status].copy()
+                    st.subheader(f"{heading} ({len(subset)} mã)")
+                    if subset.empty:
+                        st.info("Chưa có cổ phiếu trong nhóm này.")
+                    else:
+                        st.dataframe(subset, use_container_width=True, hide_index=True)
+                        st.download_button(
+                            f"Tải danh sách {status} (CSV)",
+                            subset.to_csv(index=False).encode("utf-8-sig"),
+                            f"vns_quant_long_base_{slug}.csv",
+                            "text/csv",
+                            key=f"download_kbs_long_base_{slug}",
+                        )
 
 if __name__ == "__main__":
     main()
