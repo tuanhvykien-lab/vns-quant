@@ -128,6 +128,9 @@ def main():
         data["Nhóm"].isin(["Uptrend", "Breakout", "Sideway"]) & ~is_down
     ].copy()
 
+    # Chỉ giữ cổ phiếu có giá đóng cửa lớn hơn 15.000 VND.
+    data = data[data["Giá đóng cửa"] > 15000].copy()
+
     eligible = data.copy()
 
     order = ["Uptrend", "Breakout", "Sideway"]
