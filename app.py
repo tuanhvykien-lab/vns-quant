@@ -202,6 +202,7 @@ def main():
             "autosize": True,
             "symbol": tv_symbol,
             "interval": interval_code,
+            "range": "6M",
             "timezone": "Asia/Ho_Chi_Minh",
             "theme": "light",
             "style": "1",
