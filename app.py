@@ -117,8 +117,10 @@ def main():
     daily_trend = data.get("Xu hướng ngày", pd.Series("", index=data.index)).astype(str).str.strip().str.lower()
     weekly_trend = data.get("Xu hướng tuần", pd.Series("", index=data.index)).astype(str).str.strip().str.lower()
     is_down = (
-        daily_trend.str.contains(r"\\bdown\\b|downtrend|bearish", regex=True, na=False)
-        | weekly_trend.str.contains(r"\\bdown\\b|downtrend|bearish", regex=True, na=False)
+        daily_trend.str.contains("down", regex=False, na=False)
+        | daily_trend.str.contains("bearish", regex=False, na=False)
+        | weekly_trend.str.contains("down", regex=False, na=False)
+        | weekly_trend.str.contains("bearish", regex=False, na=False)
     )
     data = data[
         data["Nhóm"].isin(["Uptrend", "Breakout", "Sideway"]) & ~is_down
