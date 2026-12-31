@@ -187,5 +187,184 @@ def main():
         """)
     st.caption("Nguồn: " + " • ".join(f"[{b}]({u})" for b, u in BOARDS.items()))
 
+
+
+# -------------------- LONG BASE SCANNER (KBS - ĐỘC LẬP) --------------------
+KBS_BASE = "https://kbbuddywts.kbsec.com.vn/iis-server/investment"
+
+@st.cache_data(ttl=30 * 60, show_spinner=False)
+def kbs_get_symbols():
+    url = f"{KBS_BASE}/stock/search/data"
+    r = requests.get(url, headers={**HEADERS, "Accept": "application/json", "x-lang": "vi"}, timeout=25)
+    r.raise_for_status()
+    payload = r.json()
+    if isinstance(payload, dict):
+        payload = payload.get("data", payload.get("stocks", []))
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("KBS không trả về danh sách mã hợp lệ.")
+    rows = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("symbol", item.get("SB", ""))).strip().upper()
+        exchange = str(item.get("exchange", item.get("EX", ""))).strip().upper()
+        kind = str(item.get("type", "stock")).strip().lower()
+        if re.fullmatch(r"[A-Z]{3}", symbol) and exchange in ("HOSE", "HNX", "UPCOM") and kind in ("stock", "equity", ""):
+            rows.append({"Mã": symbol, "Sàn": exchange})
+    out = pd.DataFrame(rows).drop_duplicates("Mã")
+    if out.empty:
+        raise ValueError("Danh sách KBS không có cổ phiếu HOSE/HNX/UPCoM.")
+    return out.reset_index(drop=True)
+
+@st.cache_data(ttl=30 * 60, show_spinner=False)
+def kbs_history(symbol: str, start_date: str, end_date: str):
+    url = f"{KBS_BASE}/stocks/{symbol}/data_day"
+    params = {"sdate": start_date, "edate": end_date}
+    r = requests.get(url, params=params, headers={**HEADERS, "Accept": "application/json", "x-lang": "vi"}, timeout=25)
+    r.raise_for_status()
+    payload = r.json()
+    if isinstance(payload, dict):
+        rows = payload.get("data_day", payload.get("data", payload.get("dataDay", [])))
+    elif isinstance(payload, list):
+        rows = payload
+    else:
+        rows = []
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows).rename(columns={"t":"Ngày", "o":"Mở cửa", "h":"Cao", "l":"Thấp", "c":"Đóng cửa", "v":"Khối lượng"})
+    required = ["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"]
+    if not all(c in df.columns for c in required):
+        return pd.DataFrame()
+    df["Ngày"] = pd.to_datetime(df["Ngày"], errors="coerce")
+    for c in ["Mở cửa", "Cao", "Thấp", "Đóng cửa", "Khối lượng"]:
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+    # KBS thường trả giá thực tế VND; dữ liệu legacy dạng số nguyên lớn có thể ở đơn vị 1/1000.
+    for c in ["Mở cửa", "Cao", "Thấp", "Đóng cửa"]:
+        if c in df.columns and df[c].median(skipna=True) > 1000000:
+            df[c] = df[c] / 1000.0
+    df = df.dropna(subset=["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"])
+    return df.sort_values("Ngày").drop_duplicates("Ngày").reset_index(drop=True)
+
+def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
+    # Cần tối thiểu 6 tháng dữ liệu để đánh giá nền tích lũy 3–6 tháng.
+    if hist is None or len(hist) < 125:
+        return None
+    d = hist.copy().reset_index(drop=True)
+    close, high, low, volume = d["Đóng cửa"], d["Cao"], d["Thấp"], d["Khối lượng"]
+    value20 = (close * volume).tail(20).mean()
+    if pd.isna(value20) or value20 < 2_000_000_000:
+        return None
+
+    # MA50 đi ngang hoặc hơi hướng lên: độ dốc 20 phiên nằm trong khoảng -2% đến +8%.
+    ma50 = close.rolling(50).mean()
+    if pd.isna(ma50.iloc[-1]) or pd.isna(ma50.iloc[-21]) or ma50.iloc[-21] <= 0:
+        return None
+    ma50_slope = (ma50.iloc[-1] / ma50.iloc[-21] - 1) * 100
+    if not (-2.0 <= ma50_slope <= 8.0):
+        return None
+
+    # Nền 60–120 phiên, biên độ từ đáy đến đỉnh không quá 35%.
+    breakout_idx = None
+    base_range = None
+    vol_ratio = None
+    for idx in range(max(120, len(d) - 5), len(d)):
+        start = max(0, idx - 120)
+        base = d.iloc[start:idx]
+        if len(base) < 60:
+            continue
+        base_low = base["Thấp"].min()
+        base_high = base["Cao"].max()
+        if pd.isna(base_low) or base_low <= 0:
+            continue
+        width = (base_high / base_low - 1) * 100
+        avg_vol = volume.iloc[max(0, idx - 20):idx].mean()
+        if width <= 35 and close.iloc[idx] > base_high and avg_vol > 0:
+            vr = volume.iloc[idx] / avg_vol
+            if vr >= 1.5:
+                breakout_idx, base_range, vol_ratio = idx, width, vr
+    if breakout_idx is None:
+        return None
+
+    return {
+        "Mã": symbol,
+        "Sàn": exchange,
+        "Ngày breakout": d.loc[breakout_idx, "Ngày"].strftime("%d/%m/%Y"),
+        "Giá đóng cửa": round(float(close.iloc[-1]), 2),
+        "GTGD TB 20 phiên (tỷ)": round(float(value20 / 1e9), 2),
+        "Biên độ nền (%)": round(float(base_range), 1),
+        "KL phiên BO / TB20": round(float(vol_ratio), 2),
+        "MA50": "Đi ngang / hướng lên",
+        "Độ dốc MA50 20P (%)": round(float(ma50_slope), 2),
+    }
+
+def render_kbs_long_base():
+    with st.expander("🚀 Bộ lọc riêng: VNS Quant – Long Base (nguồn KBS)", expanded=False):
+        st.caption("Bộ lọc độc lập với bảng AnalystBro phía trên. Chỉ quét khi bấm nút; lỗi KBS không làm dừng bộ lọc hiện tại.")
+        st.markdown("""
+**Điều kiện thử nghiệm**
+- Nền tích lũy 60–120 phiên (xấp xỉ 3–6 tháng), biên độ nền tối đa 35%.
+- Breakout trong 5 phiên gần nhất, giá đóng cửa vượt đỉnh nền.
+- Khối lượng phiên breakout ít nhất 1,5 lần trung bình 20 phiên trước đó.
+- Giá trị giao dịch trung bình 20 phiên tối thiểu 2 tỷ đồng/ngày.
+- MA50 đi ngang hoặc hơi hướng lên; không dùng MA200.
+        """)
+        if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
+            kbs_get_symbols.clear()
+            kbs_history.clear()
+            try:
+                symbols = kbs_get_symbols()
+                st.info(f"KBS trả về {len(symbols)} mã HOSE/HNX/UPCoM. Đang quét lịch sử giá…")
+                from datetime import datetime, timedelta
+                end = datetime.now()
+                start = end - timedelta(days=230)
+                sdate, edate = start.strftime("%d-%m-%Y"), end.strftime("%d-%m-%Y")
+                found, failed = [], 0
+                progress = st.progress(0, text="Đang quét dữ liệu KBS…")
+                max_workers = 10
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    jobs = {
+                        pool.submit(kbs_history, row["Mã"], sdate, edate): (row["Mã"], row["Sàn"])
+                        for _, row in symbols.iterrows()
+                    }
+                    completed = 0
+                    for job in as_completed(jobs):
+                        ticker, board = jobs[job]
+                        try:
+                            hist = job.result()
+                            item = evaluate_long_base(ticker, board, hist)
+                            if item:
+                                found.append(item)
+                        except Exception:
+                            failed += 1
+                        completed += 1
+                        if completed % 5 == 0 or completed == len(jobs):
+                            progress.progress(completed / len(jobs), text=f"Đã quét {completed}/{len(jobs)} mã")
+                progress.empty()
+                st.session_state["kbs_long_base_results"] = pd.DataFrame(found)
+                st.session_state["kbs_long_base_meta"] = (len(symbols), failed, datetime.now().strftime("%d/%m/%Y %H:%M"))
+            except Exception as exc:
+                st.error(f"KBS không tải được dữ liệu: {type(exc).__name__}: {exc}")
+
+        if "kbs_long_base_meta" in st.session_state:
+            total, failed, scanned_at = st.session_state["kbs_long_base_meta"]
+            st.caption(f"Nguồn: KBS • Tổng mã: {total} • Lỗi mã riêng lẻ: {failed} • Quét lúc: {scanned_at}")
+            result = st.session_state.get("kbs_long_base_results", pd.DataFrame())
+            if result.empty:
+                st.warning("Chưa tìm thấy mã đạt toàn bộ điều kiện Long Base theo dữ liệu KBS hiện tại.")
+            else:
+                result = result.sort_values(["GTGD TB 20 phiên (tỷ)", "KL phiên BO / TB20"], ascending=False)
+                st.success(f"Tìm thấy {len(result)} cổ phiếu Long Base.")
+                st.dataframe(result, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Tải danh sách Long Base (CSV)",
+                    result.to_csv(index=False).encode("utf-8-sig"),
+                    "vns_quant_long_base_kbs.csv",
+                    "text/csv",
+                    key="download_kbs_long_base",
+                )
+
+    render_kbs_long_base()
+
 if __name__ == "__main__":
     main()
