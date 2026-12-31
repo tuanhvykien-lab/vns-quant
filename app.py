@@ -1,4 +1,5 @@
 import re
+import html as html_lib
 from io import StringIO
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -89,9 +90,13 @@ def load_board(board: str):
     data_date = date_match.group(1).strip() if date_match else "Theo trang AnalystBro"
     return frame.reset_index(drop=True), data_date
 
+def visible_text(html):
+    return re.sub(r"\\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", html)))
+
 def parse_market_cap(html):
     # AnalystBro company page displays market cap in T/B/M VND units.
-    match = re.search(r"Market cap\\s*([\\d,.]+)\\s*([TBMK])", html, flags=re.I)
+    text = visible_text(html)
+    match = re.search(r"Market cap\\s*([\\d,.]+)\\s*([TBMK])", text, flags=re.I)
     if not match:
         return None
     value = float(match.group(1).replace(",", ""))
@@ -102,9 +107,10 @@ def parse_market_cap(html):
 
 def parse_avg_value_20d(html):
     # Technical report labels the 20-session traded value as VND ... cr.
+    text = visible_text(html)
     match = re.search(
         r"Avg value\\s*\\(20d\\)\\s*(?:\\|\\s*)?VND\\s*([\\d,.]+)\\s*(cr|crore|b|bn|m|million)?",
-        html, flags=re.I
+        text, flags=re.I
     )
     if not match:
         return None
