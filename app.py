@@ -165,7 +165,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     breakout = None
     for idx in range(max(120, len(d) - 12), len(d)):
         candidates = []
-        for base_len in range(20, 21):
+        for base_len in range(25, 26):
             base = d.iloc[idx - base_len:idx]
             if len(base) != base_len:
                 continue
@@ -189,7 +189,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         # Chờ BO: giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
         idx = len(d) - 1
         candidates = []
-        for base_len in range(20, 21):
+        for base_len in range(25, 26):
             base = d.iloc[idx - base_len - 5:idx - 5]
             if len(base) != base_len:
                 continue
@@ -224,7 +224,7 @@ def render_kbs_long_base():
         st.caption("Bộ lọc độc lập với bảng AnalystBro phía trên. Chỉ quét khi bấm nút; lỗi KBS không làm dừng bộ lọc hiện tại.")
         st.markdown("""
 **Điều kiện thử nghiệm**
-- Nền tích lũy 4 tuần (20 phiên), biên độ nền từ 5% đến tối đa 30%.
+- Nền tích lũy 25 phiên, biên độ nền từ 5% đến tối đa 30%.
 - **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 12 phiên gần nhất và hiện cách Pivot không quá 10% phía trên.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
@@ -235,7 +235,7 @@ def render_kbs_long_base():
             kbs_history.clear()
             try:
                 symbols = kbs_get_symbols()
-                st.info(f"KBS trả về {len(symbols)} mã HOSE/HNX/UPCoM. Đang quét lịch sử giá…")
+                st.info(f"KBS trả về {len(symbols)} mã HOSE/HNX. Đang quét lịch sử giá…")
                 from datetime import datetime, timedelta
                 end = datetime.now()
                 start = end - timedelta(days=400)
