@@ -11,7 +11,6 @@ st.set_page_config(page_title="VNS Quant – Market Status", page_icon="📊", l
 BOARDS = {
     "HOSE": "https://analystbro.net/markets/HOSE/stocks/technical",
     "HNX": "https://analystbro.net/markets/HNX/stocks/technical",
-    "UPCOM": "https://analystbro.net/markets/UPCOM/stocks/technical",
 }
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
@@ -106,11 +105,11 @@ def kbs_get_symbols():
         symbol = str(item.get("symbol", item.get("SB", ""))).strip().upper()
         exchange = str(item.get("exchange", item.get("EX", ""))).strip().upper()
         kind = str(item.get("type", "stock")).strip().lower()
-        if re.fullmatch(r"[A-Z]{3}", symbol) and exchange in ("HOSE", "HNX", "UPCOM") and kind in ("stock", "equity", ""):
+        if re.fullmatch(r"[A-Z]{3}", symbol) and exchange in ("HOSE", "HNX") and kind in ("stock", "equity", ""):
             rows.append({"Mã": symbol, "Sàn": exchange})
     out = pd.DataFrame(rows).drop_duplicates("Mã")
     if out.empty:
-        raise ValueError("Danh sách KBS không có cổ phiếu HOSE/HNX/UPCoM.")
+        raise ValueError("Danh sách KBS không có cổ phiếu HOSE/HNX.")
     return out.reset_index(drop=True)
 
 @st.cache_data(ttl=30 * 60, show_spinner=False)
