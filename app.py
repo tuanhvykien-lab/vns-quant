@@ -105,7 +105,7 @@ def kbs_get_symbols():
         symbol = str(item.get("symbol", item.get("SB", ""))).strip().upper()
         exchange = str(item.get("exchange", item.get("EX", ""))).strip().upper()
         kind = str(item.get("type", "stock")).strip().lower()
-        if re.fullmatch(r"[A-Z]{3}", symbol) and exchange in ("HOSE", "HNX") and kind in ("stock", "equity", ""):
+        if re.fullmatch(r"[A-Z]{3}", symbol) and exchange in ("HOSE", "HNX", "UPCOM") and kind in ("stock", "equity", ""):
             rows.append({"Mã": symbol, "Sàn": exchange})
     out = pd.DataFrame(rows).drop_duplicates("Mã")
     if out.empty:
@@ -241,7 +241,7 @@ def render_kbs_long_base():
             kbs_history.clear()
             try:
                 symbols = kbs_get_symbols()
-                st.info(f"KBS trả về {len(symbols)} mã HOSE/HNX. Đang quét lịch sử giá…")
+                st.info(f"KBS trả về {len(symbols)} mã HOSE/HNX/UPCoM. Đang quét lịch sử giá…")
                 from datetime import datetime, timedelta
                 end = datetime.now()
                 start = end - timedelta(days=400)
