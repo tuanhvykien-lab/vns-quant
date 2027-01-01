@@ -149,7 +149,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     d = hist.copy().reset_index(drop=True)
     close = d["Đóng cửa"]
     value5 = (close * d["Khối lượng"]).tail(5).mean()
-    if pd.isna(value5) or value5 < 500_000_000:
+    if pd.isna(value5) or value5 < 1_000_000_000:
         return None
 
     ma50 = close.rolling(50).mean()
@@ -227,7 +227,7 @@ def render_kbs_long_base():
 - Nền tích lũy 60–120 phiên, biên độ nền từ 5% đến tối đa 25%.
 - **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
-- GTGD trung bình 5 phiên tối thiểu 500 triệu đồng/ngày.
+- GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
         """)
         if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
