@@ -153,6 +153,8 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
 
     ma50 = close.rolling(50).mean()
     ma200 = close.rolling(200).mean()
+    if pd.isna(ma50.iloc[-1]) or close.iloc[-1] <= ma50.iloc[-1]:
+        return None
     if pd.isna(ma200.iloc[-1]) or ma50.iloc[-1] <= ma200.iloc[-1]:
         return None
     if pd.isna(ma50.iloc[-1]) or pd.isna(ma50.iloc[-21]) or ma50.iloc[-21] <= 0:
@@ -232,7 +234,7 @@ def render_kbs_long_base():
 - **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất và giá hiện tại vẫn cao hơn điểm Pivot.
 - **Chờ BO:** Giá thấp hơn điểm Pivot, cách Pivot tối đa 6%.
 - GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
-- MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
+- Giá đóng cửa nằm trên MA50; MA50 đi ngang hoặc hơi hướng lên và nằm trên MA200.
         """)
         if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
             kbs_get_symbols.clear()
