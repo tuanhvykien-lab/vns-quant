@@ -265,9 +265,9 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     if not (-2.0 <= ma50_slope <= 8.0):
         return None
 
-    # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 5 phiên gần nhất.
+    # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 10 phiên gần nhất.
     breakout = None
-    for idx in range(max(120, len(d) - 5), len(d)):
+    for idx in range(max(120, len(d) - 10), len(d)):
         candidates = []
         for base_len in range(60, 121):
             base = d.iloc[idx - base_len:idx]
@@ -379,7 +379,7 @@ def render_kbs_long_base():
             else:
                 result = result.sort_values(["GTGD TB 20 phiên (tỷ)"], ascending=False)
                 for status, heading, slug in [
-                    ("Đã BO", "🚀 Đã BO trong 5 phiên gần nhất", "da_bo"),
+                    ("Đã BO", "🚀 Đã BO trong 10 phiên gần nhất", "da_bo"),
                     ("Chờ BO", "⏳ Chờ BO – cách đỉnh nền tối đa 5%", "cho_bo"),
                 ]:
                     subset = result[result["Trạng thái"] == status].copy()
