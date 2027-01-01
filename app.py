@@ -81,7 +81,7 @@ def load_board(board: str):
 
 def main():
     st.title("📊 VNS Quant – Phân loại xu hướng")
-    st.caption("Nguồn dữ liệu: AnalystBro. Chỉ phân loại cổ phiếu theo 2 trạng thái Uptrend và Breakout; không áp dụng bộ lọc giá, vốn hóa hoặc thanh khoản.")
+    st.caption("Nguồn dữ liệu: AnalystBro. Chỉ giữ cổ phiếu có xu hướng tuần UP; phân loại theo 2 trạng thái Uptrend và Breakout.")
     # Hiển thị bộ lọc Long Base độc lập trước khi tải AnalystBro,
     # để lỗi nguồn dữ liệu chính không chặn giao diện Long Base.
     render_kbs_long_base()
@@ -125,8 +125,10 @@ def main():
         | weekly_trend.str.contains("bearish", regex=False, na=False)
         | weekly_trend.str.fullmatch(r"[-–—−]", na=False)
     )
+    # Chỉ giữ các mã có xu hướng tuần là UP (loại Down, Sideway và trạng thái khác).
+    is_weekly_up = weekly_trend.isin(["up", "uptrend"])
     data = data[
-        data["Nhóm"].isin(["Uptrend", "Breakout"]) & ~is_down
+        data["Nhóm"].isin(["Uptrend", "Breakout"]) & ~is_down & is_weekly_up
     ].copy()
 
     # Chỉ giữ cổ phiếu có giá đóng cửa lớn hơn 15.000 VND.
