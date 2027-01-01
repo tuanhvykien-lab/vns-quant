@@ -163,7 +163,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
 
     # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 12 phiên gần nhất.
     breakout = None
-    for idx in range(max(120, len(d) - 12), len(d)):
+    for idx in range(max(120, len(d) - 10), len(d)):
         candidates = []
         for base_len in range(25, 26):
             base = d.iloc[idx - base_len:idx]
@@ -225,7 +225,7 @@ def render_kbs_long_base():
         st.markdown("""
 **Điều kiện thử nghiệm**
 - Nền tích lũy 25 phiên, biên độ nền từ 5% đến tối đa 30%.
-- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 12 phiên gần nhất và hiện cách Pivot không quá 10% phía trên.
+- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất và hiện cách Pivot không quá 10% phía trên.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
@@ -276,7 +276,7 @@ def render_kbs_long_base():
             else:
                 result = result.sort_values("GTGD TB 5 phiên (triệu)", ascending=False)
                 for status, heading, slug in [
-                    ("Đã BO", "🚀 Đã BO trong 12 phiên gần nhất", "da_bo"),
+                    ("Đã BO", "🚀 Đã BO trong 10 phiên gần nhất", "da_bo"),
                     ("Chờ BO", "⏳ Chờ BO – cách đỉnh nền tối đa 5%", "cho_bo"),
                 ]:
                     subset = result[result["Trạng thái"] == status].copy()
