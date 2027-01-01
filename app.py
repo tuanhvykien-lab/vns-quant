@@ -80,7 +80,7 @@ def load_board(board: str):
 
 def main():
     st.title("📊 VNS Quant – Long Base")
-    st.caption("Bộ lọc Long Base độc lập, dùng lịch sử giá VNDirect và VPS dự phòng.")
+    st.caption("Bộ lọc Long Base độc lập, chỉ sử dụng danh sách mã và lịch sử giá từ KBS; không cần đăng nhập.")
     render_kbs_long_base()
 
 
@@ -114,53 +114,35 @@ def kbs_get_symbols():
 
 @st.cache_data(ttl=30 * 60, show_spinner=False)
 def kbs_history(symbol: str, start_date: str, end_date: str):
-    # VNDirect dChart là nguồn chính; VPS là nguồn dự phòng. Cả hai không cần đăng nhập.
-    from datetime import datetime, timezone
-    from_zone = datetime.strptime(start_date, "%d-%m-%Y").replace(hour=0, minute=0, tzinfo=timezone.utc)
-    to_zone = datetime.strptime(end_date, "%d-%m-%Y").replace(hour=23, minute=59, tzinfo=timezone.utc)
-    start_ts, end_ts = int(from_zone.timestamp()), int(to_zone.timestamp())
-    providers = [
-        (
-            "VNDirect",
-            "https://dchart-api.vndirect.com.vn/dchart/history",
-            {"symbol": symbol, "resolution": "D", "from": start_ts, "to": end_ts},
-            1000.0,
-        ),
-        (
-            "VPS",
-            "https://histdatafeed.vps.com.vn/tradingview/history",
-            {"symbol": symbol, "resolution": "D", "from": start_ts, "to": end_ts},
-            1.0,
-        ),
-    ]
-    errors = []
-    for provider, url, params, price_scale in providers:
-        try:
-            response = requests.get(url, params=params, headers=HEADERS, timeout=20)
-            response.raise_for_status()
-            payload = response.json()
-            if payload.get("s") != "ok" or not payload.get("t"):
-                errors.append(f"{provider}: không có dữ liệu")
-                continue
-            n = min(len(payload.get(k, [])) for k in ("t", "o", "h", "l", "c", "v"))
-            if n == 0:
-                errors.append(f"{provider}: dữ liệu rỗng")
-                continue
-            df = pd.DataFrame({
-                "Ngày": pd.to_datetime(payload["t"][:n], unit="s", utc=True).tz_convert(None),
-                "Mở cửa": pd.to_numeric(payload["o"][:n], errors="coerce") * price_scale,
-                "Cao": pd.to_numeric(payload["h"][:n], errors="coerce") * price_scale,
-                "Thấp": pd.to_numeric(payload["l"][:n], errors="coerce") * price_scale,
-                "Đóng cửa": pd.to_numeric(payload["c"][:n], errors="coerce") * price_scale,
-                "Khối lượng": pd.to_numeric(payload["v"][:n], errors="coerce"),
-            })
-            df = df.dropna(subset=["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"])
-            if not df.empty:
-                return df.sort_values("Ngày").drop_duplicates("Ngày").reset_index(drop=True)
-            errors.append(f"{provider}: không có hàng hợp lệ")
-        except Exception as exc:
-            errors.append(f"{provider}: {type(exc).__name__}")
-    raise ValueError("Không lấy được lịch sử giá từ VNDirect/VPS (" + "; ".join(errors) + ")")
+    # KBS là nguồn lịch sử giá duy nhất; không fallback sang nhà cung cấp khác.
+    url = f"{KBS_BASE}/stocks/{symbol}/data_day"
+    params = {"sdate": start_date, "edate": end_date}
+    r = requests.get(url, params=params, headers={**HEADERS, "Accept": "application/json", "x-lang": "vi"}, timeout=25)
+    r.raise_for_status()
+    payload = r.json()
+    if isinstance(payload, dict):
+        rows = payload.get("data_day", payload.get("data", payload.get("dataDay", [])))
+    elif isinstance(payload, list):
+        rows = payload
+    else:
+        rows = []
+    if not rows:
+        raise ValueError(f"KBS không có dữ liệu lịch sử cho {symbol}.")
+    df = pd.DataFrame(rows).rename(columns={"t":"Ngày", "o":"Mở cửa", "h":"Cao", "l":"Thấp", "c":"Đóng cửa", "v":"Khối lượng"})
+    required = ["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"]
+    if not all(col in df.columns for col in required):
+        raise ValueError(f"Dữ liệu lịch sử KBS của {symbol} thiếu cột bắt buộc.")
+    df["Ngày"] = pd.to_datetime(df["Ngày"], errors="coerce")
+    for col in ["Mở cửa", "Cao", "Thấp", "Đóng cửa", "Khối lượng"]:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in ["Mở cửa", "Cao", "Thấp", "Đóng cửa"]:
+        if col in df.columns and df[col].median(skipna=True) > 1000000:
+            df[col] = df[col] / 1000.0
+    df = df.dropna(subset=["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"])
+    if df.empty:
+        raise ValueError(f"Dữ liệu lịch sử KBS của {symbol} không có bản ghi hợp lệ.")
+    return df.sort_values("Ngày").drop_duplicates("Ngày").reset_index(drop=True)
 
 def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     if hist is None or len(hist) < 220:
@@ -247,7 +229,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
 
 def render_kbs_long_base():
     with st.expander("🚀 Bộ lọc riêng: VNS Quant – Long Base", expanded=False):
-        st.caption("Danh sách mã lấy từ KBS; lịch sử giá dùng VNDirect, dự phòng VPS. Không cần đăng nhập.")
+    st.caption("Bộ lọc Long Base độc lập, chỉ sử dụng danh sách mã và lịch sử giá từ KBS; không cần đăng nhập.")
         st.markdown("""
 **Điều kiện thử nghiệm**
 - Nền tích lũy 25 phiên, biên độ nền từ 5% đến tối đa 15%.
@@ -261,7 +243,7 @@ def render_kbs_long_base():
             kbs_history.clear()
             try:
                 symbols = kbs_get_symbols()
-                st.info(f"Danh sách KBS có {len(symbols)} mã HOSE/HNX/UPCoM. Đang lấy lịch sử giá từ VNDirect/VPS…")
+                st.info(f"KBS trả về {len(symbols)} mã. Đang lấy lịch sử giá trực tiếp từ KBS…")
                 from datetime import datetime, timedelta, timezone
                 end = datetime.now(timezone.utc)
                 start = end - timedelta(days=400)
@@ -295,7 +277,7 @@ def render_kbs_long_base():
 
         if "kbs_long_base_meta" in st.session_state:
             total, failed, scanned_at = st.session_state["kbs_long_base_meta"]
-            st.caption(f"Nguồn giá: VNDirect/VPS • Danh sách mã: KBS • Tổng mã: {total} • Lỗi mã riêng lẻ: {failed} • Quét lúc: {scanned_at}")
+    st.caption("Bộ lọc Long Base độc lập, chỉ sử dụng danh sách mã và lịch sử giá từ KBS; không cần đăng nhập.")
             result = st.session_state.get("kbs_long_base_results", pd.DataFrame())
             if result.empty:
                 st.warning("Chưa tìm thấy mã đạt điều kiện Long Base theo dữ liệu KBS hiện tại.")
