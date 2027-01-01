@@ -317,6 +317,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         "Sàn": exchange,
         "Ngày breakout": breakout_date,
         "Giá đóng cửa": round(float(close.iloc[-1]), 2),
+        "Điểm Pivot": round(float(base_high), 2),
         "Cách đỉnh nền (%)": round(float(distance), 2),
         "Độ dài nền (phiên)": int(base_len),
         "GTGD TB 20 phiên (tỷ)": round(float(value20 / 1e9), 2),
