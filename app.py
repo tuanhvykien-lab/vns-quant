@@ -321,8 +321,6 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         "Độ dài nền (phiên)": int(base_len),
         "GTGD TB 20 phiên (tỷ)": round(float(value20 / 1e9), 2),
         "Biên độ nền (%)": round(float(base_range), 1),
-        "MA50": "Đi ngang / hướng lên",
-        "MA50 > MA200": "Có",
         "Độ dốc MA50 20P (%)": round(float(ma50_slope), 2),
     }
 
