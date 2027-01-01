@@ -162,9 +162,9 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     if not (ma50_slope >= 0.0):
         return None
 
-    # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 10 phiên gần nhất.
+    # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 12 phiên gần nhất.
     breakout = None
-    for idx in range(max(120, len(d) - 10), len(d)):
+    for idx in range(max(120, len(d) - 12), len(d)):
         candidates = []
         for base_len in range(40, 41):
             base = d.iloc[idx - base_len:idx]
@@ -185,7 +185,10 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         status = "Đã BO"
         breakout_date = d.loc[idx, "Ngày"].strftime("%d/%m/%Y")
         distance = (float(close.iloc[-1]) / float(base_high) - 1) * 100
-    else:
+        if not (0 <= distance <= 10):
+            breakout = None
+
+    if not breakout:
         # Chờ BO: giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
         idx = len(d) - 1
         candidates = []
@@ -225,7 +228,7 @@ def render_kbs_long_base():
         st.markdown("""
 **Điều kiện thử nghiệm**
 - Nền tích lũy 8 tuần (40 phiên), biên độ nền từ 5% đến tối đa 30%.
-- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất.
+- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 12 phiên gần nhất và hiện cách Pivot không quá 10% phía trên.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
@@ -276,7 +279,7 @@ def render_kbs_long_base():
             else:
                 result = result.sort_values("GTGD TB 5 phiên (triệu)", ascending=False)
                 for status, heading, slug in [
-                    ("Đã BO", "🚀 Đã BO trong 10 phiên gần nhất", "da_bo"),
+                    ("Đã BO", "🚀 Đã BO trong 12 phiên gần nhất • cách Pivot tối đa 10%", "da_bo"),
                     ("Chờ BO", "⏳ Chờ BO – cách đỉnh nền tối đa 5%", "cho_bo"),
                 ]:
                     subset = result[result["Trạng thái"] == status].copy()
