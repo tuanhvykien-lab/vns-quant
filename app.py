@@ -255,7 +255,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     d = hist.copy().reset_index(drop=True)
     close = d["Đóng cửa"]
     value20 = (close * d["Khối lượng"]).tail(20).mean()
-    if pd.isna(value20) or value20 < 1_000_000_000:
+    if pd.isna(value20) or value20 < 500_000_000:
         return None
 
     ma50 = close.rolling(50).mean()
