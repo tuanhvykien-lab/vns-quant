@@ -159,7 +159,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     if pd.isna(ma50.iloc[-1]) or pd.isna(ma50.iloc[-21]) or ma50.iloc[-21] <= 0:
         return None
     ma50_slope = (ma50.iloc[-1] / ma50.iloc[-21] - 1) * 100
-    if not (-2.0 <= ma50_slope <= 8.0):
+    if not (ma50_slope >= 0.0):
         return None
 
     # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 10 phiên gần nhất.
