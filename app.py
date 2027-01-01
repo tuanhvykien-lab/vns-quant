@@ -229,7 +229,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
 
 def render_kbs_long_base():
     with st.expander("🚀 Bộ lọc riêng: VNS Quant – Long Base", expanded=False):
-    st.caption("Bộ lọc Long Base độc lập, chỉ sử dụng danh sách mã và lịch sử giá từ KBS; không cần đăng nhập.")
+        st.caption("Bộ lọc Long Base độc lập, chỉ sử dụng danh sách mã và lịch sử giá từ KBS; không cần đăng nhập.")
         st.markdown("""
 **Điều kiện thử nghiệm**
 - Nền tích lũy 25 phiên, biên độ nền từ 5% đến tối đa 15%.
@@ -277,7 +277,6 @@ def render_kbs_long_base():
 
         if "kbs_long_base_meta" in st.session_state:
             total, failed, scanned_at = st.session_state["kbs_long_base_meta"]
-    st.caption("Bộ lọc Long Base độc lập, chỉ sử dụng danh sách mã và lịch sử giá từ KBS; không cần đăng nhập.")
             result = st.session_state.get("kbs_long_base_results", pd.DataFrame())
             if result.empty:
                 st.warning("Chưa tìm thấy mã đạt điều kiện Long Base theo dữ liệu KBS hiện tại.")
