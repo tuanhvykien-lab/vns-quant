@@ -250,7 +250,7 @@ def kbs_history(symbol: str, start_date: str, end_date: str):
     return df.sort_values("Ngày").drop_duplicates("Ngày").reset_index(drop=True)
 
 def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
-    if hist is None or len(hist) < 125:
+    if hist is None or len(hist) < 220:
         return None
     d = hist.copy().reset_index(drop=True)
     close = d["Đóng cửa"]
@@ -259,6 +259,9 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         return None
 
     ma50 = close.rolling(50).mean()
+    ma200 = close.rolling(200).mean()
+    if pd.isna(ma200.iloc[-1]) or ma50.iloc[-1] <= ma200.iloc[-1]:
+        return None
     if pd.isna(ma50.iloc[-1]) or pd.isna(ma50.iloc[-21]) or ma50.iloc[-21] <= 0:
         return None
     ma50_slope = (ma50.iloc[-1] / ma50.iloc[-21] - 1) * 100
@@ -319,6 +322,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         "GTGD TB 20 phiên (tỷ)": round(float(value20 / 1e9), 2),
         "Biên độ nền (%)": round(float(base_range), 1),
         "MA50": "Đi ngang / hướng lên",
+        "MA50 > MA200": "Có",
         "Độ dốc MA50 20P (%)": round(float(ma50_slope), 2),
     }
 
@@ -331,7 +335,7 @@ def render_kbs_long_base():
 - **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 5 phiên gần nhất.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - Giá trị giao dịch trung bình 20 phiên tối thiểu 1 tỷ đồng/ngày.
-- MA50 đi ngang hoặc hơi hướng lên; không dùng MA200.
+- MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
         """)
         if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
             kbs_get_symbols.clear()
@@ -341,7 +345,7 @@ def render_kbs_long_base():
                 st.info(f"KBS trả về {len(symbols)} mã HOSE/HNX/UPCoM. Đang quét lịch sử giá…")
                 from datetime import datetime, timedelta
                 end = datetime.now()
-                start = end - timedelta(days=230)
+                start = end - timedelta(days=400)
                 sdate, edate = start.strftime("%d-%m-%Y"), end.strftime("%d-%m-%Y")
                 found, failed = [], 0
                 progress = st.progress(0, text="Đang quét dữ liệu KBS…")
