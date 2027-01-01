@@ -164,7 +164,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
 
     # Đã BO: đóng cửa vượt đỉnh của một nền hợp lệ trong 10 phiên gần nhất.
     breakout = None
-    for idx in range(max(120, len(d) - 10), len(d)):
+    for idx in range(max(120, len(d) - 15), len(d)):
         candidates = []
         for base_len in range(60, 121):
             base = d.iloc[idx - base_len:idx]
@@ -198,7 +198,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
                 continue
             width = (base_high / base_low - 1) * 100
             gap = (float(close.iloc[-1]) / float(base_high) - 1) * 100
-            if 10 <= width <= 25 and -5.0 <= gap <= 0:
+            if 10 <= width <= 25 and -8.0 <= gap <= 0:
                 candidates.append((width, base_high, base_len, gap))
         if not candidates:
             return None
@@ -225,9 +225,9 @@ def render_kbs_long_base():
         st.markdown("""
 **Điều kiện thử nghiệm**
 - Nền tích lũy 60–120 phiên, biên độ nền từ 10% đến tối đa 25%.
-- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 5 phiên gần nhất.
-- **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
-- Giá trị giao dịch trung bình 20 phiên tối thiểu 1 tỷ đồng/ngày.
+- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 15 phiên gần nhất.
+- **Chờ BO:** Giá nằm trong vùng 0–8% dưới đỉnh nền, chưa vượt đỉnh.
+- Giá trị giao dịch trung bình 20 phiên tối thiểu 500 triệu đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
         """)
         if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
