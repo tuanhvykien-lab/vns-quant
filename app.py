@@ -185,8 +185,6 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         status = "Đã BO"
         breakout_date = d.loc[idx, "Ngày"].strftime("%d/%m/%Y")
         distance = (float(close.iloc[-1]) / float(base_high) - 1) * 100
-        if not (0 <= distance <= 10):
-            breakout = None
 
     if not breakout:
         # Chờ BO: giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
@@ -279,7 +277,7 @@ def render_kbs_long_base():
             else:
                 result = result.sort_values("GTGD TB 5 phiên (triệu)", ascending=False)
                 for status, heading, slug in [
-                    ("Đã BO", "🚀 Đã BO trong 12 phiên gần nhất • cách Pivot tối đa 10%", "da_bo"),
+                    ("Đã BO", "🚀 Đã BO trong 12 phiên gần nhất", "da_bo"),
                     ("Chờ BO", "⏳ Chờ BO – cách đỉnh nền tối đa 5%", "cho_bo"),
                 ]:
                     subset = result[result["Trạng thái"] == status].copy()
