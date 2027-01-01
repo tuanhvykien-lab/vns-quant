@@ -174,7 +174,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
             if pd.isna(base_low) or base_low <= 0:
                 continue
             width = (base_high / base_low - 1) * 100
-            if 5 <= width <= 25 and close.iloc[idx] > base_high:
+            if 5 <= width <= 30 and close.iloc[idx] > base_high:
                 candidates.append((width, base_high, base_len))
         if candidates:
             breakout = (idx, min(candidates, key=lambda x: x[0]))
@@ -198,7 +198,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
                 continue
             width = (base_high / base_low - 1) * 100
             gap = (float(close.iloc[-1]) / float(base_high) - 1) * 100
-            if 5 <= width <= 25 and -5.0 <= gap <= 0:
+            if 5 <= width <= 30 and -5.0 <= gap <= 0:
                 candidates.append((width, base_high, base_len, gap))
         if not candidates:
             return None
@@ -224,7 +224,7 @@ def render_kbs_long_base():
         st.caption("Bộ lọc độc lập với bảng AnalystBro phía trên. Chỉ quét khi bấm nút; lỗi KBS không làm dừng bộ lọc hiện tại.")
         st.markdown("""
 **Điều kiện thử nghiệm**
-- Nền tích lũy 60–120 phiên, biên độ nền từ 5% đến tối đa 25%.
+- Nền tích lũy 60–120 phiên, biên độ nền từ 5% đến tối đa 30%.
 - **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
