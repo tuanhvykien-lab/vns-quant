@@ -80,7 +80,7 @@ def load_board(board: str):
 
 def main():
     st.title("📊 VNS Quant – Long Base")
-    st.caption("Bộ lọc Long Base độc lập, sử dụng dữ liệu lịch sử KBS.")
+    st.caption("Bộ lọc Long Base độc lập, dùng lịch sử giá VNDirect và VPS dự phòng.")
     render_kbs_long_base()
 
 
@@ -115,9 +115,9 @@ def kbs_get_symbols():
 @st.cache_data(ttl=30 * 60, show_spinner=False)
 def kbs_history(symbol: str, start_date: str, end_date: str):
     # VNDirect dChart là nguồn chính; VPS là nguồn dự phòng. Cả hai không cần đăng nhập.
-    from datetime import datetime
-    from_zone = datetime.strptime(start_date, "%d-%m-%Y").replace(hour=0, minute=0)
-    to_zone = datetime.strptime(end_date, "%d-%m-%Y").replace(hour=23, minute=59)
+    from datetime import datetime, timezone
+    from_zone = datetime.strptime(start_date, "%d-%m-%Y").replace(hour=0, minute=0, tzinfo=timezone.utc)
+    to_zone = datetime.strptime(end_date, "%d-%m-%Y").replace(hour=23, minute=59, tzinfo=timezone.utc)
     start_ts, end_ts = int(from_zone.timestamp()), int(to_zone.timestamp())
     providers = [
         (
@@ -246,7 +246,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
     }
 
 def render_kbs_long_base():
-    with st.expander("🚀 Bộ lọc riêng: VNS Quant – Long Base (nguồn KBS)", expanded=False):
+    with st.expander("🚀 Bộ lọc riêng: VNS Quant – Long Base", expanded=False):
         st.caption("Danh sách mã lấy từ KBS; lịch sử giá dùng VNDirect, dự phòng VPS. Không cần đăng nhập.")
         st.markdown("""
 **Điều kiện thử nghiệm**
