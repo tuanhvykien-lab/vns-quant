@@ -241,7 +241,6 @@ def render_kbs_long_base():
                 start = end - timedelta(days=400)
                 sdate, edate = start.strftime("%d-%m-%Y"), end.strftime("%d-%m-%Y")
                 found, failed = [], 0
-                chart_histories = {}
                 progress = st.progress(0, text="Đang quét dữ liệu KBS…")
                 max_workers = 10
                 with ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -257,7 +256,6 @@ def render_kbs_long_base():
                             item = evaluate_long_base(ticker, board, hist)
                             if item:
                                 found.append(item)
-                                chart_histories[ticker] = hist.tail(130).copy()
                         except Exception:
                             failed += 1
                         completed += 1
@@ -265,7 +263,6 @@ def render_kbs_long_base():
                             progress.progress(completed / len(jobs), text=f"Đã quét {completed}/{len(jobs)} mã")
                 progress.empty()
                 st.session_state["kbs_long_base_results"] = pd.DataFrame(found)
-                st.session_state["kbs_long_base_chart_histories"] = chart_histories
                 st.session_state["kbs_long_base_meta"] = (len(symbols), failed, datetime.now().strftime("%d/%m/%Y %H:%M"))
             except Exception as exc:
                 st.error(f"KBS không tải được dữ liệu: {type(exc).__name__}: {exc}")
@@ -296,24 +293,7 @@ def render_kbs_long_base():
                             key=f"download_kbs_long_base_{slug}",
                         )
 
-                chart_histories = st.session_state.get("kbs_long_base_chart_histories", {})
-                chart_symbols = sorted(chart_histories.keys())
-                if chart_symbols:
-                    st.subheader("📈 Biểu đồ giá 6 tháng")
-                    selected_symbol = st.selectbox(
-                        "Chọn cổ phiếu để xem biểu đồ",
-                        chart_symbols,
-                        key="kbs_long_base_chart_symbol",
-                    )
-                    chart_data = chart_histories[selected_symbol].tail(130).copy()
-                    chart_data = chart_data.set_index("Ngày")
-                    chart_view = chart_data[["Đóng cửa"]].rename(columns={"Đóng cửa": "Giá đóng cửa"})
-                    selected_row = result[result["Mã"] == selected_symbol]
-                    if not selected_row.empty:
-                        pivot_value = float(selected_row.iloc[0]["Điểm Pivot"])
-                        chart_view["Điểm Pivot"] = pivot_value
-                    st.line_chart(chart_view, height=420, use_container_width=True)
-                    st.caption(f"{selected_symbol} • Dữ liệu khoảng 6 tháng gần nhất từ KBS • Giá tính bằng VND.")
+
 
 if __name__ == "__main__":
     main()
