@@ -128,19 +128,19 @@ def kbs_history(symbol: str, start_date: str, end_date: str):
         rows = []
     if not rows:
         return pd.DataFrame()
-    df = pd.DataFrame(rows).rename(columns={"t":"Ngày", "o":"Mở cửa", "h":"Cao", "l":"Thấp", "c":"Đóng cửa"})
-    required = ["Ngày", "Cao", "Thấp", "Đóng cửa"]
+    df = pd.DataFrame(rows).rename(columns={"t":"Ngày", "o":"Mở cửa", "h":"Cao", "l":"Thấp", "c":"Đóng cửa", "v":"Khối lượng"})
+    required = ["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"]
     if not all(c in df.columns for c in required):
         return pd.DataFrame()
     df["Ngày"] = pd.to_datetime(df["Ngày"], errors="coerce")
-    for c in ["Mở cửa", "Cao", "Thấp", "Đóng cửa"]:
+    for c in ["Mở cửa", "Cao", "Thấp", "Đóng cửa", "Khối lượng"]:
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors="coerce")
     # KBS thường trả giá thực tế VND; dữ liệu legacy dạng số nguyên lớn có thể ở đơn vị 1/1000.
     for c in ["Mở cửa", "Cao", "Thấp", "Đóng cửa"]:
         if c in df.columns and df[c].median(skipna=True) > 1000000:
             df[c] = df[c] / 1000.0
-    df = df.dropna(subset=["Ngày", "Cao", "Thấp", "Đóng cửa"])
+    df = df.dropna(subset=["Ngày", "Cao", "Thấp", "Đóng cửa", "Khối lượng"])
     return df.sort_values("Ngày").drop_duplicates("Ngày").reset_index(drop=True)
 
 def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
@@ -148,6 +148,9 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         return None
     d = hist.copy().reset_index(drop=True)
     close = d["Đóng cửa"]
+    value5 = (close * d["Khối lượng"]).tail(5).mean()
+    if pd.isna(value5) or value5 < 500_000_000:
+        return None
 
     ma50 = close.rolling(50).mean()
     ma200 = close.rolling(200).mean()
@@ -209,6 +212,7 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
         "Ngày breakout": breakout_date,
         "Giá đóng cửa": round(float(close.iloc[-1]), 2),
         "Điểm Pivot": round(float(base_high), 2),
+        "GTGD TB 5 phiên (triệu)": round(float(value5 / 1e6), 1),
         "Cách đỉnh nền (%)": round(float(distance), 2),
         "Độ dài nền (phiên)": int(base_len),
         "Biên độ nền (%)": round(float(base_range), 1),
@@ -223,6 +227,7 @@ def render_kbs_long_base():
 - Nền tích lũy 60–120 phiên, biên độ nền từ 10% đến tối đa 25%.
 - **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
+- GTGD trung bình 5 phiên tối thiểu 500 triệu đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
         """)
         if st.button("Quét Long Base bằng KBS", key="run_kbs_long_base", type="primary"):
@@ -269,6 +274,7 @@ def render_kbs_long_base():
             if result.empty:
                 st.warning("Chưa tìm thấy mã đạt điều kiện Long Base theo dữ liệu KBS hiện tại.")
             else:
+                result = result.sort_values("GTGD TB 5 phiên (triệu)", ascending=False)
                 for status, heading, slug in [
                     ("Đã BO", "🚀 Đã BO trong 10 phiên gần nhất", "da_bo"),
                     ("Chờ BO", "⏳ Chờ BO – cách đỉnh nền tối đa 5%", "cho_bo"),
