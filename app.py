@@ -47,8 +47,6 @@ def classify_row(row):
         return "Breakout"
     if phase == "uptrend" or daily == "up":
         return "Uptrend"
-    if phase == "range" or daily in ("sideways", "sideway"):
-        return "Sideway"
     return ""
 
 @st.cache_data(ttl=15 * 60, show_spinner=False)
@@ -83,7 +81,7 @@ def load_board(board: str):
 
 def main():
     st.title("📊 VNS Quant – Phân loại xu hướng")
-    st.caption("Nguồn dữ liệu: AnalystBro. Chỉ phân loại cổ phiếu theo 3 trạng thái Uptrend, Breakout và Sideway; không áp dụng bộ lọc giá, vốn hóa hoặc thanh khoản.")
+    st.caption("Nguồn dữ liệu: AnalystBro. Chỉ phân loại cổ phiếu theo 2 trạng thái Uptrend và Breakout; không áp dụng bộ lọc giá, vốn hóa hoặc thanh khoản.")
     # Hiển thị bộ lọc Long Base độc lập trước khi tải AnalystBro,
     # để lỗi nguồn dữ liệu chính không chặn giao diện Long Base.
     render_kbs_long_base()
@@ -128,7 +126,7 @@ def main():
         | weekly_trend.str.fullmatch(r"[-–—−]", na=False)
     )
     data = data[
-        data["Nhóm"].isin(["Uptrend", "Breakout", "Sideway"]) & ~is_down
+        data["Nhóm"].isin(["Uptrend", "Breakout"]) & ~is_down
     ].copy()
 
     # Chỉ giữ cổ phiếu có giá đóng cửa lớn hơn 15.000 VND.
@@ -144,13 +142,12 @@ def main():
 
     eligible = data.copy()
 
-    order = ["Uptrend", "Breakout", "Sideway"]
+    order = ["Uptrend", "Breakout"]
     counts = eligible["Nhóm"].value_counts()
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3 = st.columns(3)
     c1.metric("Uptrend", int(counts.get("Uptrend", 0)))
     c2.metric("Breakout", int(counts.get("Breakout", 0)))
-    c3.metric("Sideway", int(counts.get("Sideway", 0)))
-    c4.metric("Tổng mã được phân loại", len(eligible))
+    c3.metric("Tổng mã được phân loại", len(eligible))
 
     date_text = " • ".join(f"{b}: {dates.get(b, 'Không rõ ngày')}" for b in BOARDS if b in dates)
     st.caption(f"Ngày dữ liệu: {date_text} • Cập nhật theo cache 15 phút.")
