@@ -284,7 +284,7 @@ def render_kbs_long_base():
                     if subset.empty:
                         st.info("Chưa có cổ phiếu trong nhóm này.")
                     else:
-                        st.dataframe(subset, use_container_width=True, hide_index=True)
+                        st.dataframe(subset.drop(columns=["GTGD TB 5 phiên (triệu)"], errors="ignore"), use_container_width=True, hide_index=True)
                         st.download_button(
                             f"Tải danh sách {status} (CSV)",
                             subset.to_csv(index=False).encode("utf-8-sig"),
