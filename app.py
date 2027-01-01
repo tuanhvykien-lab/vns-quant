@@ -179,6 +179,10 @@ def evaluate_long_base(symbol: str, exchange: str, hist: pd.DataFrame):
             breakout = (idx, min(candidates, key=lambda x: x[0]))
             break
 
+    # Chỉ giữ trạng thái Đã BO nếu giá hiện tại vẫn cao hơn Pivot.
+    if breakout and float(close.iloc[-1]) <= float(breakout[1][1]):
+        breakout = None
+
     if breakout:
         idx, (base_range, base_high, base_len) = breakout
         status = "Đã BO"
@@ -225,7 +229,7 @@ def render_kbs_long_base():
         st.markdown("""
 **Điều kiện thử nghiệm**
 - Nền tích lũy 25 phiên, biên độ nền từ 5% đến tối đa 30%.
-- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất và hiện cách Pivot không quá 10% phía trên.
+- **Đã BO:** Giá đóng cửa vượt đỉnh nền trong 10 phiên gần nhất và giá hiện tại vẫn cao hơn điểm Pivot.
 - **Chờ BO:** Giá nằm trong vùng 0–5% dưới đỉnh nền, chưa vượt đỉnh.
 - GTGD trung bình 5 phiên gần nhất ≥ 1 tỉ đồng/ngày.
 - MA50 đi ngang hoặc hơi hướng lên và MA50 hiện tại nằm trên MA200.
